@@ -43,8 +43,8 @@ const END_MS = Date.parse(WINDOW_END)
 
 const CHECKOUT_BAD_DEPLOY_MS = Date.parse('2026-12-01T12:55:00+05:30')
 const GATEWAY_INCIDENT_START_MS = Date.parse('2026-12-01T13:00:00+05:30')
-const GATEWAY_INCIDENT_END_MS = Date.parse('2026-12-01T13:40:00+05:30')
 const CHECKOUT_ROLLBACK_MS = Date.parse('2026-12-01T13:45:00+05:30')
+const GATEWAY_INCIDENT_END_MS = CHECKOUT_ROLLBACK_MS // outage plateau lasts until the rollback
 const ERROR_RECOVERY_MS = Date.parse('2026-12-01T14:10:00+05:30')
 const SEARCH_SPIKE_START_MS = Date.parse('2026-12-01T15:30:00+05:30')
 const SEARCH_SPIKE_END_MS = Date.parse('2026-12-01T16:30:00+05:30')
@@ -102,19 +102,19 @@ function diurnalMultiplier(ms: number): number {
 
 /**
  * Computes the incident multiplier for gateway/payments errors around 13:00-14:10 IST:
- * - 13:00..13:40: full outage plateau
- * - 13:40..14:10: linear recovery back to 0 by 14:10 after the 13:45 rollback
+ * - 13:00..13:45: full outage plateau
+ * - 13:45..14:10: linear recovery back to 0 by 14:10 after the 13:45 rollback
  */
 export function gatewayIncidentIntensity(ms: number): number {
   if (ms < GATEWAY_INCIDENT_START_MS || ms >= ERROR_RECOVERY_MS) {
     return 0
   }
   if (ms <= GATEWAY_INCIDENT_END_MS) {
-    // Quick ramp over the first 5 minutes, sustained plateau through 13:40
+    // Quick ramp over the first 5 minutes, sustained plateau through 13:45
     const ramp = Math.min(1, (ms - GATEWAY_INCIDENT_START_MS) / FIVE_MINUTES_MS)
     return 0.5 + 0.5 * ramp
   }
-  // Recovery tail between 13:40 and 14:10 (returns to 0 at 14:10)
+  // Recovery tail between 13:45 and 14:10 (returns to 0 at 14:10)
   const remaining = (ERROR_RECOVERY_MS - ms) / (ERROR_RECOVERY_MS - GATEWAY_INCIDENT_END_MS)
   return Math.max(0, remaining * 0.7)
 }
@@ -141,7 +141,7 @@ function generateMetrics(
       const vol = base.volume * trafficFactor * rng.float(0.9, 1.1)
 
       if (service === 'payments' && incident > 0) {
-        // Payments errorRate rises sharply during 13:00-13:40 and normalizes by 14:10
+        // Payments errorRate rises sharply during 13:00-13:45 and normalizes by 14:10
         err += incident * rng.float(14, 19)
         p95 += incident * rng.float(180, 260)
       } else if (service === 'checkout' && incident > 0) {
@@ -175,7 +175,7 @@ function generateTransactions(rng: SeededRng): Transaction[] {
   const transactions: Transaction[] = []
 
   // Partition transactions deterministically across 5-minute buckets weighted by
-  // diurnal traffic so afternoon windows (13:00-13:40) have realistic density.
+  // diurnal traffic so afternoon windows (13:00-13:45) have realistic density.
   const bucketMs: number[] = []
   const weights: number[] = []
   let totalWeight = 0
@@ -217,7 +217,7 @@ function generateTransactions(rng: SeededRng): Transaction[] {
       let errorCode: string | undefined
 
       if (gateway === 'gateway-b' && incident > 0) {
-        // Between 13:00 and 13:40 IST, gateway-b fails heavily with GATEWAY_TIMEOUT
+        // Between 13:00 and 13:45 IST, gateway-b fails heavily with GATEWAY_TIMEOUT
         const spikeFailureProb =
           ms <= GATEWAY_INCIDENT_END_MS ? 0.72 : 0.35 * incident
         if (rng.chance(spikeFailureProb)) {

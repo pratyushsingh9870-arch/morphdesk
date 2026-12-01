@@ -4,6 +4,7 @@ import { createMockDataService } from './mockDataService'
 import { createRng } from './random'
 import {
   DEFAULT_SEED,
+  gatewayIncidentIntensity,
   generateSeedData,
   SERVICES,
   WINDOW_END,
@@ -264,5 +265,97 @@ describe('baseline fingerprint before incident recovery changes', () => {
     }
 
     expect(fingerprint).toMatchSnapshot()
+  })
+})
+
+describe('incident plateau through 13:45 rollback and recovery tail (Stage B)', () => {
+  const parseIstTime = (hhmm: string): number =>
+    Date.parse(`2026-12-01T${hhmm}:00+05:30`)
+
+  it('keeps gatewayIncidentIntensity at 1 through 13:45, decays smoothly from 13:46 to 14:09, and hits 0 outside the window', () => {
+    for (const hhmm of ['13:05', '13:30', '13:40', '13:45']) {
+      expect(gatewayIncidentIntensity(parseIstTime(hhmm))).toBe(1)
+    }
+
+    expect(gatewayIncidentIntensity(parseIstTime('13:50'))).toBeCloseTo(0.56, 5)
+
+    const tailMinutes: string[] = []
+    for (let m = 46; m <= 59; m += 1) {
+      tailMinutes.push(`13:${String(m).padStart(2, '0')}`)
+    }
+    for (let m = 0; m <= 9; m += 1) {
+      tailMinutes.push(`14:${String(m).padStart(2, '0')}`)
+    }
+
+    const tailValues = tailMinutes.map((hhmm) =>
+      gatewayIncidentIntensity(parseIstTime(hhmm)),
+    )
+    expect(tailValues[0]).toBeLessThan(1)
+    for (let i = 1; i < tailValues.length; i += 1) {
+      expect(tailValues[i]).toBeLessThan(tailValues[i - 1])
+    }
+
+    for (const hhmm of ['12:59', '14:10', '14:30', '15:00']) {
+      expect(gatewayIncidentIntensity(parseIstTime(hhmm))).toBe(0)
+    }
+  })
+
+  it('keeps payments errorRate elevated through 13:45 and recovered by 14:10', async () => {
+    const points = await dataService.getMetric('payments', 'errorRate')
+
+    const sliceValues = (fromHhmm: string, toHhmm: string): number[] => {
+      const fromMs = parseIstTime(fromHhmm)
+      const toMs = parseIstTime(toHhmm)
+      return points
+        .filter((p) => {
+          const ms = Date.parse(p.at)
+          return ms >= fromMs && ms < toMs
+        })
+        .map((p) => p.value)
+    }
+
+    const preIncident = sliceValues('10:00', '12:50')
+    const plateau = sliceValues('13:10', '13:46')
+    const recovered = sliceValues('14:10', '15:00')
+
+    expect(preIncident.length).toBeGreaterThan(0)
+    expect(plateau.length).toBeGreaterThan(0)
+    expect(recovered.length).toBeGreaterThan(0)
+
+    const preMax = Math.max(...preIncident)
+    for (const value of plateau) {
+      expect(value).toBeGreaterThan(preMax)
+    }
+    for (const value of recovered) {
+      expect(value).toBeLessThanOrEqual(1.1 * preMax)
+    }
+  })
+
+  it('keeps gateway-b failure rate elevated in [13:30, 13:45) and recovered in [14:10, 15:00)', async () => {
+    const txns = await dataService.getTransactions(
+      '2026-12-01T10:00:00+05:30',
+      '2026-12-01T15:00:00+05:30',
+    )
+    const gwBTxns = txns.filter((t) => t.gateway === 'gateway-b')
+
+    const failureRate = (fromHhmm: string, toHhmm: string): number => {
+      const fromMs = parseIstTime(fromHhmm)
+      const toMs = parseIstTime(toHhmm)
+      const slice = gwBTxns.filter((t) => {
+        const ms = Date.parse(t.at)
+        return ms >= fromMs && ms < toMs
+      })
+      expect(slice.length).toBeGreaterThan(0)
+      const failed = slice.filter((t) => t.status === 'failed').length
+      return failed / slice.length
+    }
+
+    const baseRate = failureRate('10:00', '12:50')
+    const base = Math.max(baseRate, 0.01)
+    const plateauRate = failureRate('13:30', '13:45')
+    const recoveredRate = failureRate('14:10', '15:00')
+
+    expect(plateauRate).toBeGreaterThan(5 * base)
+    expect(recoveredRate).toBeLessThanOrEqual(Math.max(2 * base, 0.1))
   })
 })
