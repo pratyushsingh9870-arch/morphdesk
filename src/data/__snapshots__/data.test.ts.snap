@@ -1,0 +1,13 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`baseline fingerprint before incident recovery changes > matches the deterministic baseline snapshot for non-incident slices 1`] = `
+{
+  "alerts": "8e9516e8e9ab32cdf69bd05a372f3040678103e379681eecfb04196c830b3b15",
+  "authVolume": "533fa26e0619e41a9f40d913e5621843067da7c546594807690b98a6b12f08bd",
+  "catalogErrorRate": "f9cb40c078f3841f4f7f646522babaa383476f54284dcb6d0df6306b70e25fd9",
+  "deploys": "bedf0578457f5af7a5fd767b632efe5a098c80c51cfad79e43c9673bb1894c61",
+  "gatewayATransactions": "23bad036ad0cec79c368ac3ee7c7d4c57ee9cd456473e0c5fa399bcc36dfd8c3",
+  "outsideIncidentTransactions": "a93540839cbaac16828e01cc7f8626d63b04947199fb316adaf25b0965e7a411",
+  "searchLatencyP95": "948cd994593d7d3db8924da00bebe0ec24dd74151d67e8c28a45da6b134e46bd",
+}
+`;

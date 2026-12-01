@@ -14,6 +14,16 @@ function average(values: number[]): number {
   return values.reduce((sum, v) => sum + v, 0) / values.length
 }
 
+/**
+ * Computes a deterministic SHA-256 hex digest of a JSON-serializable value
+ * using Web Crypto so tests type-check without Node-only module declarations.
+ */
+async function sha256Hex(value: unknown): Promise<string> {
+  const bytes = new TextEncoder().encode(JSON.stringify(value))
+  const digest = await globalThis.crypto.subtle.digest('SHA-256', bytes)
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('')
+}
+
 describe('seeded random and deterministic generation', () => {
   it('produces identical PRNG sequences for the same seed', () => {
     const a = createRng(12345)
@@ -219,5 +229,40 @@ describe('time-range and service filtering', () => {
       '2026-12-01T14:10:00+05:30',
     )
     expect(refetched.length).toBe(paymentLogs.length + 1)
+  })
+})
+
+describe('baseline fingerprint before incident recovery changes', () => {
+  it('matches the deterministic baseline snapshot for non-incident slices', async () => {
+    const [searchLatencyP95, catalogErrorRate, authVolume, alerts, deploys, allTxns] =
+      await Promise.all([
+        dataService.getMetric('search', 'latencyP95'),
+        dataService.getMetric('catalog', 'errorRate'),
+        dataService.getMetric('auth', 'volume'),
+        dataService.getAlerts(),
+        dataService.getDeploys(),
+        dataService.getTransactions(WINDOW_START, WINDOW_END),
+      ])
+
+    const incidentStartMs = Date.parse('2026-12-01T13:00:00+05:30')
+    const incidentEndMs = Date.parse('2026-12-01T14:10:00+05:30')
+
+    const gatewayATransactions = allTxns.filter((t) => t.gateway === 'gateway-a')
+    const outsideIncidentTransactions = allTxns.filter((t) => {
+      const ms = Date.parse(t.at)
+      return ms < incidentStartMs || ms > incidentEndMs
+    })
+
+    const fingerprint = {
+      searchLatencyP95: await sha256Hex(searchLatencyP95),
+      catalogErrorRate: await sha256Hex(catalogErrorRate),
+      authVolume: await sha256Hex(authVolume),
+      alerts: await sha256Hex(alerts),
+      deploys: await sha256Hex(deploys),
+      gatewayATransactions: await sha256Hex(gatewayATransactions),
+      outsideIncidentTransactions: await sha256Hex(outsideIncidentTransactions),
+    }
+
+    expect(fingerprint).toMatchSnapshot()
   })
 })

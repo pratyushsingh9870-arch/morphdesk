@@ -105,7 +105,7 @@ function diurnalMultiplier(ms: number): number {
  * - 13:00..13:40: full outage plateau
  * - 13:40..14:10: linear recovery back to 0 by 14:10 after the 13:45 rollback
  */
-function gatewayIncidentIntensity(ms: number): number {
+export function gatewayIncidentIntensity(ms: number): number {
   if (ms < GATEWAY_INCIDENT_START_MS || ms >= ERROR_RECOVERY_MS) {
     return 0
   }
