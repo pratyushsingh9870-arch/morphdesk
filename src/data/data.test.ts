@@ -1,0 +1,223 @@
+import { describe, expect, it } from 'vitest'
+import { dataService } from './dataService'
+import { createMockDataService } from './mockDataService'
+import { createRng } from './random'
+import {
+  DEFAULT_SEED,
+  generateSeedData,
+  SERVICES,
+  WINDOW_END,
+  WINDOW_START,
+} from './seed'
+
+function average(values: number[]): number {
+  return values.reduce((sum, v) => sum + v, 0) / values.length
+}
+
+describe('seeded random and deterministic generation', () => {
+  it('produces identical PRNG sequences for the same seed', () => {
+    const a = createRng(12345)
+    const b = createRng(12345)
+
+    const seqA = Array.from({ length: 20 }, () => a.next())
+    const seqB = Array.from({ length: 20 }, () => b.next())
+
+    expect(seqA).toEqual(seqB)
+  })
+
+  it('generates identical 24h datasets for the same seed and differs for another seed', () => {
+    const first = generateSeedData(DEFAULT_SEED)
+    const second = generateSeedData(DEFAULT_SEED)
+    const different = generateSeedData(99999)
+
+    expect(first).toEqual(second)
+    expect(first.transactions).not.toEqual(different.transactions)
+    expect(first.windowStart).toBe(WINDOW_START)
+    expect(first.windowEnd).toBe(WINDOW_END)
+  })
+
+  it('produces 5-minute metrics for all services, ~2000 transactions, and required alert severities', async () => {
+    const alerts = await dataService.getAlerts()
+    const deploys = await dataService.getDeploys()
+    const txns = await dataService.getTransactions(WINDOW_START, WINDOW_END)
+
+    // 24 hours at 5-minute cadence inclusive of both endpoints = 289 points
+    for (const service of SERVICES) {
+      const err = await dataService.getMetric(service, 'errorRate')
+      const lat = await dataService.getMetric(service, 'latencyP95')
+      const vol = await dataService.getMetric(service, 'volume')
+      expect(err).toHaveLength(289)
+      expect(lat).toHaveLength(289)
+      expect(vol).toHaveLength(289)
+      expect(err[0].at).toBe(WINDOW_START)
+      expect(err[err.length - 1].at).toBe(WINDOW_END)
+    }
+
+    expect(txns.length).toBeGreaterThanOrEqual(1900)
+    expect(txns.length).toBeLessThanOrEqual(2100)
+    const gateways = new Set(txns.map((t) => t.gateway))
+    expect(gateways).toEqual(new Set(['gateway-a', 'gateway-b']))
+
+    // Severity breakdown: >=1 P1, >=2 P2, and several P3/P4
+    expect(alerts.filter((a) => a.severity === 1).length).toBeGreaterThanOrEqual(1)
+    expect(alerts.filter((a) => a.severity === 2).length).toBeGreaterThanOrEqual(2)
+    expect(
+      alerts.filter((a) => a.severity === 3 || a.severity === 4).length,
+    ).toBeGreaterThanOrEqual(3)
+
+    // Incident deploys at 12:55 and 13:45 IST
+    expect(deploys).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          service: 'checkout',
+          version: 'v2.14.0',
+          at: '2026-12-01T12:55:00+05:30',
+        }),
+        expect.objectContaining({
+          service: 'checkout',
+          version: 'v2.13.2',
+          at: '2026-12-01T13:45:00+05:30',
+        }),
+      ]),
+    )
+  })
+})
+
+describe('gateway-b failure spike and payments recovery (13:00-14:10 IST)', () => {
+  it('spikes failed gateway-b transactions with GATEWAY_TIMEOUT between 13:00 and 13:40 IST', async () => {
+    const incidentTxns = await dataService.getTransactions(
+      '2026-12-01T13:00:00+05:30',
+      '2026-12-01T13:40:00+05:30',
+    )
+    const baselineTxns = await dataService.getTransactions(
+      '2026-12-01T10:00:00+05:30',
+      '2026-12-01T12:00:00+05:30',
+    )
+
+    const gwBIncident = incidentTxns.filter((t) => t.gateway === 'gateway-b')
+    const gwAIncident = incidentTxns.filter((t) => t.gateway === 'gateway-a')
+    const gwBBaseline = baselineTxns.filter((t) => t.gateway === 'gateway-b')
+
+    const gwBIncidentTimeouts = gwBIncident.filter(
+      (t) => t.status === 'failed' && t.errorCode === 'GATEWAY_TIMEOUT',
+    )
+    const gwAFailed = gwAIncident.filter((t) => t.status === 'failed')
+    const gwBBaselineFailed = gwBBaseline.filter((t) => t.status === 'failed')
+
+    expect(gwBIncident.length).toBeGreaterThan(15)
+    expect(gwBIncidentTimeouts.length / gwBIncident.length).toBeGreaterThan(0.5)
+    expect(gwAFailed.length / gwAIncident.length).toBeLessThan(0.1)
+    expect(gwBBaselineFailed.length / gwBBaseline.length).toBeLessThan(0.1)
+  })
+
+  it('elevates payments errorRate during 13:00-13:40 and returns it to normal by 14:10 IST', async () => {
+    const points = await dataService.getMetric('payments', 'errorRate')
+
+    const inRange = (from: string, to: string) => {
+      const f = Date.parse(from)
+      const t = Date.parse(to)
+      return points
+        .filter((p) => {
+          const ms = Date.parse(p.at)
+          return ms >= f && ms <= t
+        })
+        .map((p) => p.value)
+    }
+
+    const baselineAvg = average(
+      inRange('2026-12-01T09:00:00+05:30', '2026-12-01T12:30:00+05:30'),
+    )
+    const incidentAvg = average(
+      inRange('2026-12-01T13:00:00+05:30', '2026-12-01T13:40:00+05:30'),
+    )
+    const recoveredAvg = average(
+      inRange('2026-12-01T14:10:00+05:30', '2026-12-01T15:30:00+05:30'),
+    )
+
+    expect(incidentAvg).toBeGreaterThan(baselineAvg * 10)
+    expect(recoveredAvg).toBeLessThan(baselineAvg * 1.5)
+  })
+})
+
+describe('search latency spike (15:30-16:30 IST)', () => {
+  it('increases search latencyP95 to ~3x baseline between 15:30 and 16:30 IST', async () => {
+    const points = await dataService.getMetric('search', 'latencyP95')
+
+    const spikeStart = Date.parse('2026-12-01T15:30:00+05:30')
+    const spikeEnd = Date.parse('2026-12-01T16:30:00+05:30')
+
+    const spikeValues: number[] = []
+    const normalValues: number[] = []
+
+    for (const point of points) {
+      const ms = Date.parse(point.at)
+      if (ms >= spikeStart && ms <= spikeEnd) {
+        spikeValues.push(point.value)
+      } else {
+        normalValues.push(point.value)
+      }
+    }
+
+    const ratio = average(spikeValues) / average(normalValues)
+    expect(spikeValues.length).toBe(13)
+    expect(ratio).toBeGreaterThan(2.5)
+    expect(ratio).toBeLessThan(3.5)
+  })
+})
+
+describe('time-range and service filtering', () => {
+  it('filters transactions by time range and supports equivalent timezone offsets', async () => {
+    const fromIst = '2026-12-01T13:00:00+05:30'
+    const toIst = '2026-12-01T13:40:00+05:30'
+    const istWindow = await dataService.getTransactions(fromIst, toIst)
+
+    // Equivalent UTC timestamps for 13:00 and 13:40 IST
+    const utcWindow = await dataService.getTransactions(
+      '2026-12-01T07:30:00Z',
+      '2026-12-01T08:10:00Z',
+    )
+
+    expect(istWindow.length).toBeGreaterThan(0)
+    expect(istWindow).toEqual(utcWindow)
+
+    const fromMs = Date.parse(fromIst)
+    const toMs = Date.parse(toIst)
+    for (const txn of istWindow) {
+      const ms = Date.parse(txn.at)
+      expect(ms).toBeGreaterThanOrEqual(fromMs)
+      expect(ms).toBeLessThanOrEqual(toMs)
+    }
+
+    // Reversed or invalid ranges return empty arrays
+    expect(await dataService.getTransactions(toIst, fromIst)).toEqual([])
+    expect(await dataService.getTransactions('not-a-date', toIst)).toEqual([])
+  })
+
+  it('filters logs and deploys by service and time range without mutating internal state', async () => {
+    const svc = createMockDataService(DEFAULT_SEED)
+
+    const checkoutDeploys = await svc.getDeploys('checkout')
+    expect(checkoutDeploys.length).toBeGreaterThan(0)
+    expect(checkoutDeploys.every((d) => d.service === 'checkout')).toBe(true)
+
+    const paymentLogs = await svc.getLogs(
+      'payments',
+      '2026-12-01T13:00:00+05:30',
+      '2026-12-01T14:10:00+05:30',
+    )
+    expect(paymentLogs.length).toBeGreaterThan(0)
+    expect(paymentLogs.every((l) => l.service === 'payments')).toBe(true)
+    expect(
+      paymentLogs.some((l) => l.message.includes('GATEWAY_TIMEOUT')),
+    ).toBe(true)
+
+    // Mutating returned array does not affect subsequent calls
+    paymentLogs.pop()
+    const refetched = await svc.getLogs(
+      'payments',
+      '2026-12-01T13:00:00+05:30',
+      '2026-12-01T14:10:00+05:30',
+    )
+    expect(refetched.length).toBe(paymentLogs.length + 1)
+  })
+})
