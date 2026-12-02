@@ -209,11 +209,69 @@ describe('feedback (pin, hide, reset)', () => {
 })
 
 describe('replay clock, context overrides, compose and recordShown', () => {
-  it('setReplayNow updates replayNow without re-running intent detection', () => {
+  it('setReplayNow updates replayNow and intent.timeRange while preserving goal, entities, stage, confidence and urgency', () => {
     const s1 = submitText(initialState(), "investigate today's failed transactions")
     const s2 = setReplayNow(s1, ist('16:00'))
     expect(s2.replayNow).toBe(ist('16:00'))
-    expect(s2.intent).toBe(s1.intent)
+    expect(s2.intent?.goal).toBe(s1.intent?.goal)
+    expect(s2.intent?.entities).toEqual(s1.intent?.entities)
+    expect(s2.intent?.stage).toBe(s1.intent?.stage)
+    expect(s2.intent?.confidence).toBe(s1.intent?.confidence)
+    expect(s2.intent?.alternatives).toEqual(s1.intent?.alternatives)
+    expect(s2.intent?.urgency).toBe(s1.intent?.urgency)
+    expect(s2.intent?.timeRange).toEqual({
+      from: '2026-12-01T00:00:00+05:30',
+      to: '2026-12-01T16:00:00+05:30',
+    })
+  })
+
+  it('updates search intent timeRange when setReplayNow switches 13:20 -> 16:00 -> 13:20 without changing goal or entities', () => {
+    const s1 = submitText(initialState(), 'why is search slow')
+    expect(s1.intent?.timeRange.to).toBe('2026-12-01T13:20:00+05:30')
+
+    const s2 = setReplayNow(s1, ist('16:00'))
+    expect(s2.intent?.timeRange.to).toBe('2026-12-01T16:00:00+05:30')
+    expect(s2.intent?.goal).toBe('diagnose_latency')
+    expect(s2.intent?.entities.service).toBe('search')
+
+    const s3 = setReplayNow(s2, ist('13:20'))
+    expect(s3.intent?.timeRange.to).toBe('2026-12-01T13:20:00+05:30')
+  })
+
+  it('preserves advanced stage when setReplayNow changes after goNext()', () => {
+    const s1 = submitText(initialState(), 'why is search slow')
+    const s2 = goNext(s1)
+    expect(s2.stage).toBe('diagnose')
+
+    const s3 = setReplayNow(s2, ist('16:00'))
+    expect(s3.stage).toBe('diagnose')
+    expect(s3.intent?.timeRange.to).toBe('2026-12-01T16:00:00+05:30')
+  })
+
+  it('recomputes relative "last hour" timeRange when setReplayNow changes', () => {
+    const s1 = submitText(initialState(), 'errors in the last hour')
+    expect(s1.intent?.timeRange).toEqual({
+      from: '2026-12-01T12:20:00+05:30',
+      to: '2026-12-01T13:20:00+05:30',
+    })
+
+    const s2 = setReplayNow(s1, ist('16:00'))
+    expect(s2.intent?.timeRange).toEqual({
+      from: '2026-12-01T15:00:00+05:30',
+      to: '2026-12-01T16:00:00+05:30',
+    })
+  })
+
+  it('does not create an intent when s.intent is null during setReplayNow, and updates pendingClarification timeRange if present', () => {
+    const s0 = initialState()
+    const s1 = setReplayNow(s0, ist('16:00'))
+    expect(s1.intent).toBeNull()
+    expect(s1.replayNow).toBe(ist('16:00'))
+
+    const pending = submitText(s0, 'checkout feels weird since lunch')
+    const movedPending = setReplayNow(pending, ist('16:00'))
+    expect(movedPending.intent).toBeNull()
+    expect(movedPending.pendingClarification?.timeRange.to).toBe('2026-12-01T16:00:00+05:30')
   })
 
   it('buildContext prefers overrides over env and derives pointer for phone/desktop overrides', () => {

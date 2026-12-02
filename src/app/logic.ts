@@ -228,12 +228,27 @@ export function resetFeedback(s: AppState): AppState {
   }
 }
 
+function refreshIntentTimeRange(
+  intent: StructuredIntent | null,
+  alerts: readonly Alert[],
+  ms: number,
+): StructuredIntent | null {
+  if (!intent) return null
+  const redetected = rulesDetector.detect(intent.raw, {
+    replayNow: ms,
+    defaultUrgency: activeUrgency(alerts, ms),
+  })
+  return { ...intent, timeRange: redetected.timeRange }
+}
+
 export function setReplayNow(s: AppState, ms: number): AppState {
   if (s.replayNow === ms) return s
   return {
     ...s,
     ...beginUserAction(s, 'replay'),
     replayNow: ms,
+    intent: refreshIntentTimeRange(s.intent, s.alerts, ms),
+    pendingClarification: refreshIntentTimeRange(s.pendingClarification, s.alerts, ms),
   }
 }
 
