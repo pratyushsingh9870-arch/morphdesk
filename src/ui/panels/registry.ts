@@ -1,6 +1,14 @@
 import type { ComponentType } from 'react'
 import type { PanelProps } from './types'
+import { IncidentSummaryPanel } from './IncidentSummaryPanel'
+import { FailedTxnTablePanel } from './FailedTxnTablePanel'
+import { FailureBreakdownPanel } from './FailureBreakdownPanel'
+import { LatencyChartPanel } from './LatencyChartPanel'
 
-// Real panel implementations are registered here in Task C; missing entries
-// render PlaceholderPanel.
-export const PANEL_COMPONENTS: Partial<Record<string, ComponentType<PanelProps>>> = {}
+// Real panels. Any component not listed here renders as a placeholder.
+export const PANEL_COMPONENTS: Partial<Record<string, ComponentType<PanelProps>>> = {
+  'incident-summary': IncidentSummaryPanel,
+  'failed-txn-table': FailedTxnTablePanel,
+  'failure-breakdown': FailureBreakdownPanel,
+  'latency-chart': LatencyChartPanel,
+}
