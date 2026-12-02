@@ -22,6 +22,7 @@ export function AppShell() {
   const storedIntent = useAppStore((s) => s.intent)
   const pendingClarification = useAppStore((s) => s.pendingClarification)
   const pinnedKeys = useAppStore((s) => s.feedback.pinned)
+  const hiddenKeys = useAppStore((s) => s.feedback.hidden)
   const lastAction = useAppStore((s) => s.lastAction)
   const actionSeq = useAppStore((s) => s.actionSeq)
 
@@ -33,6 +34,7 @@ export function AppShell() {
   const goBack = useAppStore((s) => s.goBack)
   const togglePin = useAppStore((s) => s.togglePin)
   const toggleHide = useAppStore((s) => s.toggleHide)
+  const resetFeedback = useAppStore((s) => s.resetFeedback)
   const setReplayNow = useAppStore((s) => s.setReplayNow)
 
   const { composition, context } = useComposition()
@@ -58,6 +60,11 @@ export function AppShell() {
   const whyButtonHeight = variant === 'touch' ? 'min-h-11' : 'min-h-10'
   const showSideColumn = whyOpen && context.device !== 'phone'
 
+  const goalPrefix = `${composition.goal}:`
+  const goalHiddenCount = hiddenKeys.filter((k) => k.startsWith(goalPrefix)).length
+  const goalPinnedCount = pinnedKeys.filter((k) => k.startsWith(goalPrefix)).length
+  const hasAnyPinsOrHides = pinnedKeys.length > 0 || hiddenKeys.length > 0
+
   const handleCloseWhy = () => {
     setWhyOpen(false)
     if (context.device === 'phone') {
@@ -75,7 +82,7 @@ export function AppShell() {
     >
       <div className="min-w-0">
         <header className="border-b border-rule bg-surface">
-          <div className="mx-auto flex max-w-7xl flex-col gap-4 px-4 py-4 sm:px-6">
+          <div className="mx-auto flex max-w-7xl flex-col gap-2.5 px-4 py-3 sm:gap-4 sm:px-6 sm:py-4">
             <div className="flex flex-wrap items-center justify-between gap-4">
               <h1 className="text-[1.75rem] font-bold leading-none tracking-tight text-ink">
                 MorphDesk
@@ -97,10 +104,12 @@ export function AppShell() {
               </button>
             </div>
 
-            <div className="grid grid-cols-1 gap-4 lg:grid-cols-12 lg:items-start">
+            <div className="grid grid-cols-1 gap-2.5 sm:gap-4 lg:grid-cols-12 lg:items-start">
               <div className="lg:col-span-7">
                 <IntentBar
                   intent={effectiveIntent}
+                  hasTypedIntent={storedIntent !== null}
+                  device={context.device}
                   urgency={context.urgency}
                   variant={variant}
                   onSubmit={submitText}
@@ -117,7 +126,7 @@ export function AppShell() {
           </div>
         </header>
 
-        <main className="mx-auto flex max-w-7xl flex-col gap-4 px-4 py-4 sm:px-6">
+        <main className="mx-auto flex max-w-7xl flex-col gap-3 px-4 py-3 sm:gap-4 sm:px-6 sm:py-4">
           <ClarificationChips
             pending={pendingClarification}
             variant={variant}
@@ -142,6 +151,25 @@ export function AppShell() {
             lastAction={lastAction}
             actionSeq={actionSeq}
           />
+
+          {(goalHiddenCount > 0 || goalPinnedCount > 0) && (
+            <div className="flex flex-wrap items-center gap-2 text-[0.8125rem] text-muted">
+              <span className="tabular-nums">
+                You&apos;ve hidden {goalHiddenCount}{' '}
+                {goalHiddenCount === 1 ? 'panel' : 'panels'} and pinned {goalPinnedCount} for this
+                task.
+              </span>
+              <button
+                type="button"
+                onClick={resetFeedback}
+                className={`rounded-[6px] border border-rule bg-surface px-2.5 py-0.5 text-[0.8125rem] font-bold text-morph hover:border-morph ${
+                  variant === 'touch' ? 'min-h-11' : 'min-h-7'
+                }`}
+              >
+                Reset
+              </button>
+            </div>
+          )}
 
           {anchorItem && (
             <PanelFrame
@@ -186,6 +214,8 @@ export function AppShell() {
         composition={composition}
         device={context.device}
         variant={variant}
+        hasAnyPinsOrHides={hasAnyPinsOrHides}
+        onResetFeedback={resetFeedback}
         onClose={handleCloseWhy}
       />
     </div>

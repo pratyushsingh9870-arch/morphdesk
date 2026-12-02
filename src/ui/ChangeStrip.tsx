@@ -54,13 +54,15 @@ export function ChangeStrip({
     return () => window.clearTimeout(timer)
   }, [actionSeq, lastAction, shownKey])
 
+  if (lastAction === null || !summary) {
+    return null
+  }
+
   return (
     <div role="status" aria-live="polite">
-      {lastAction !== null && summary && (
-        <p className="max-w-[78ch] border-l-4 border-l-morph bg-surface px-4 py-2 text-[0.9375rem] text-ink">
-          {summary}
-        </p>
-      )}
+      <p className="max-w-[78ch] border-l-4 border-l-morph bg-surface px-4 py-2 text-[0.9375rem] text-ink">
+        {summary}
+      </p>
     </div>
   )
 }

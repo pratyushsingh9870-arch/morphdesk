@@ -64,7 +64,7 @@ export function PanelFrame({
   )
 
   const topRight = (
-    <div className="flex shrink-0 items-center gap-2">
+    <div className="flex w-full shrink-0 items-center justify-between gap-2 sm:w-auto sm:justify-end">
       <span className="text-[0.8125rem] tabular-nums text-muted">
         Score {item.score.toFixed(2)}
       </span>
@@ -95,12 +95,13 @@ export function PanelFrame({
     </div>
   )
 
-  // Anchor item renders as a full-width one-line band with a 4px severity border.
+  // Anchor item renders as a full-width one-line band with a 4px severity border on desktop/tablet,
+  // stacking cleanly into two rows on phone.
   if (isAnchor) {
     return (
       <section
         aria-label={title}
-        className={`flex items-center justify-between gap-4 rounded-none border border-rule border-l-4 bg-surface px-4 py-2 ${ANCHOR_SEVERITY_BORDER[urgency]}`}
+        className={`flex flex-col gap-2 rounded-none border border-rule border-l-4 bg-surface px-4 py-2 sm:flex-row sm:items-center sm:justify-between sm:gap-4 ${ANCHOR_SEVERITY_BORDER[urgency]}`}
       >
         <div className="flex min-w-0 flex-1 items-center gap-3">
           <h2 className="shrink-0 text-[0.9375rem] font-bold text-ink">{title}</h2>
@@ -128,7 +129,7 @@ export function PanelFrame({
 
   return (
     <section aria-label={title} className={`flex flex-col gap-3 ${containerStyle}`}>
-      <header className="flex items-start justify-between gap-3">
+      <header className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between sm:gap-3">
         <div className="min-w-0">
           <h2 className={titleClass}>{title}</h2>
           {(isPinned || isMinVis) && (

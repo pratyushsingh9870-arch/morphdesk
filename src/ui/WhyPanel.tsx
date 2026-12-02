@@ -11,6 +11,8 @@ interface WhyPanelProps {
   composition: Composition
   device: Device
   variant: Variant
+  hasAnyPinsOrHides: boolean
+  onResetFeedback: () => void
   onClose: () => void
 }
 
@@ -29,7 +31,15 @@ function capitalizeFirst(text: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1)
 }
 
-export function WhyPanel({ isOpen, composition, device, variant, onClose }: WhyPanelProps) {
+export function WhyPanel({
+  isOpen,
+  composition,
+  device,
+  variant,
+  hasAnyPinsOrHides,
+  onResetFeedback,
+  onClose,
+}: WhyPanelProps) {
   const closeButtonRef = useRef<HTMLButtonElement>(null)
   const isPhone = device === 'phone'
 
@@ -78,12 +88,31 @@ export function WhyPanel({ isOpen, composition, device, variant, onClose }: WhyP
       </div>
 
       <div className="flex-1 space-y-6 overflow-y-auto px-4 py-4 text-[0.9375rem]">
-        <p className="max-w-[78ch] border-l-4 border-l-morph bg-mineral px-3 py-2 text-[0.8125rem] tabular-nums text-ink">
-          Attention pressure {composition.pressure.toFixed(2)}, budget{' '}
-          {composition.budget.used}/{composition.budget.units} units, {items.length}/
-          {composition.budget.maxItems} panels.
-          {composition.overBudget ? ' Over budget to keep 3 panels.' : ''}
-        </p>
+        <div className="space-y-2">
+          <p className="max-w-[78ch] border-l-4 border-l-morph bg-mineral px-3 py-2 text-[0.8125rem] tabular-nums text-ink">
+            Attention pressure {composition.pressure.toFixed(2)}, budget{' '}
+            {composition.budget.used}/{composition.budget.units} units, {items.length}/
+            {composition.budget.maxItems} panels.
+            {composition.overBudget ? ' Over budget to keep 3 panels.' : ''}
+          </p>
+
+          {composition.lowConfidence && (
+            <p className="max-w-[78ch] rounded-[6px] border border-rule bg-mineral px-3 py-2 text-[0.8125rem] text-ink">
+              Few panels fit this task closely, so lower-scoring ones are shown to keep 3 panels.
+            </p>
+          )}
+
+          <button
+            type="button"
+            disabled={!hasAnyPinsOrHides}
+            onClick={onResetFeedback}
+            className={`w-full rounded-[6px] border border-rule bg-surface px-3 py-1.5 text-[0.8125rem] font-bold text-ink hover:border-morph disabled:opacity-45 ${
+              variant === 'touch' ? 'min-h-11' : 'min-h-9'
+            }`}
+          >
+            Reset my pins and hides
+          </button>
+        </div>
 
         <section aria-label="Shown panels" className="space-y-3">
           <h3 className="text-[0.9375rem] font-bold text-ink">Shown</h3>

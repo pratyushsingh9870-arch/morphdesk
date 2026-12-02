@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import type { StructuredIntent, Urgency, Variant } from '../types'
+import type { Device, StructuredIntent, Urgency, Variant } from '../types'
 import { formatIst } from '../app/clock'
 import { GOAL_LABELS } from './labels'
 
 interface IntentBarProps {
   intent: StructuredIntent
+  hasTypedIntent: boolean
+  device: Device
   urgency: Urgency
   variant: Variant
   onSubmit: (text: string) => void
@@ -17,7 +19,14 @@ const URGENCY_BORDER: Record<Urgency, string> = {
   4: 'border-l-4 border-l-sev-4 text-sev-4',
 }
 
-export function IntentBar({ intent, urgency, variant, onSubmit }: IntentBarProps) {
+export function IntentBar({
+  intent,
+  hasTypedIntent,
+  device,
+  urgency,
+  variant,
+  onSubmit,
+}: IntentBarProps) {
   const [draft, setDraft] = useState('')
   const inputRef = useRef<HTMLInputElement>(null)
   const isTouch = variant === 'touch'
@@ -51,9 +60,13 @@ export function IntentBar({ intent, urgency, variant, onSubmit }: IntentBarProps
 
   const fromTime = formatIst(Date.parse(intent.timeRange.from))
   const confidencePct = Math.round(intent.confidence * 100)
+  const placeholder =
+    device === 'phone'
+      ? 'e.g. failed payments today'
+      : "e.g. investigate today's failed transactions"
 
   return (
-    <div className="flex flex-col gap-2.5">
+    <div className="flex flex-col gap-2">
       <form onSubmit={handleSubmit} className="flex flex-col gap-1.5">
         <label htmlFor="intent-input" className="text-[0.8125rem] font-bold text-ink">
           What are you working on?
@@ -65,7 +78,7 @@ export function IntentBar({ intent, urgency, variant, onSubmit }: IntentBarProps
             type="text"
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
-            placeholder="e.g. investigate today's failed transactions"
+            placeholder={placeholder}
             className={`w-full rounded-[6px] border border-rule bg-surface px-3.5 py-2 text-[0.9375rem] text-ink placeholder:text-muted ${controlHeight}`}
           />
           <button
@@ -77,28 +90,35 @@ export function IntentBar({ intent, urgency, variant, onSubmit }: IntentBarProps
         </div>
       </form>
 
-      <div className="flex flex-wrap items-center gap-2 text-[0.8125rem]">
-        <span className="text-muted">Understood as</span>
-        <span className="rounded-[6px] border border-morph bg-surface px-2.5 py-0.5 font-bold text-morph">
-          {GOAL_LABELS[intent.goal]}
-        </span>
-        {intent.entities.service && (
-          <span className="rounded-[6px] border border-rule bg-surface px-2.5 py-0.5 text-ink">
-            Service: {intent.entities.service}
+      {hasTypedIntent ? (
+        <div className="flex flex-wrap items-center gap-2 text-[0.8125rem]">
+          <span className="text-muted">Understood as</span>
+          <span className="rounded-[6px] border border-morph bg-surface px-2.5 py-0.5 font-bold text-morph">
+            {GOAL_LABELS[intent.goal]}
           </span>
-        )}
-        <span className="rounded-[6px] border border-rule bg-surface px-2.5 py-0.5 tabular-nums text-ink">
-          since {fromTime}
-        </span>
-        <span
-          className={`rounded-[6px] border border-rule bg-surface px-2.5 py-0.5 font-bold tabular-nums ${URGENCY_BORDER[urgency]}`}
-        >
-          P{urgency}
-        </span>
-        <span className="rounded-[6px] border border-rule bg-surface px-2.5 py-0.5 tabular-nums text-muted">
-          {confidencePct}% confidence
-        </span>
-      </div>
+          {intent.entities.service && (
+            <span className="rounded-[6px] border border-rule bg-surface px-2.5 py-0.5 text-ink">
+              Service: {intent.entities.service}
+            </span>
+          )}
+          <span className="rounded-[6px] border border-rule bg-surface px-2.5 py-0.5 tabular-nums text-ink">
+            since {fromTime}
+          </span>
+          <span
+            className={`rounded-[6px] border border-rule bg-surface px-2.5 py-0.5 font-bold tabular-nums ${URGENCY_BORDER[urgency]}`}
+          >
+            P{urgency}
+          </span>
+          <span className="rounded-[6px] border border-rule bg-surface px-2.5 py-0.5 tabular-nums text-muted">
+            {confidencePct}% confidence
+          </span>
+        </div>
+      ) : (
+        <p className="text-[0.8125rem] text-muted">
+          Showing the default view:{' '}
+          <span className="font-bold text-ink">{GOAL_LABELS[intent.goal]}</span>
+        </p>
+      )}
     </div>
   )
 }

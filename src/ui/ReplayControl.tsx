@@ -12,24 +12,27 @@ export function ReplayControl({ replayNow, variant, onSelect }: ReplayControlPro
   const minHeight = variant === 'touch' ? 'min-h-11' : 'min-h-10'
 
   return (
-    <div className="flex flex-col gap-1.5">
+    <div className="flex flex-col gap-1 sm:gap-1.5">
       <span id="replay-time-label" className="text-[0.8125rem] font-bold text-ink">
         Replay time
       </span>
       <div
         role="group"
         aria-labelledby="replay-time-label"
-        className="grid grid-cols-2 gap-1.5 sm:grid-cols-4"
+        className="flex gap-1.5 overflow-x-auto pb-0.5 sm:grid sm:grid-cols-2 sm:overflow-visible sm:pb-0 md:grid-cols-4"
       >
         {REPLAY_PRESETS.map((preset) => {
           const active = preset.at === replayNow
+          const time = formatIst(preset.at)
+          const description = PRESET_DESCRIPTIONS[preset.id]
+
           return (
             <button
               key={preset.id}
               type="button"
               aria-pressed={active}
               onClick={() => onSelect(preset.at)}
-              className={`flex flex-col items-start rounded-[6px] border px-3 py-1.5 text-left ${minHeight} ${
+              className={`flex min-h-11 shrink-0 items-center justify-center rounded-[6px] border px-3 py-1.5 text-left sm:shrink sm:flex-col sm:items-start sm:justify-start ${minHeight} ${
                 active
                   ? 'border-morph bg-surface text-ink'
                   : 'border-rule bg-surface text-muted hover:text-ink'
@@ -40,10 +43,10 @@ export function ReplayControl({ replayNow, variant, onSelect }: ReplayControlPro
                   active ? 'text-morph' : 'text-ink'
                 }`}
               >
-                {formatIst(preset.at)}
+                {time}
               </span>
-              <span className="text-[0.8125rem] text-muted">
-                {PRESET_DESCRIPTIONS[preset.id]}
+              <span className="sr-only sm:not-sr-only sm:text-[0.8125rem] sm:text-muted">
+                {` ${description}`}
               </span>
             </button>
           )
