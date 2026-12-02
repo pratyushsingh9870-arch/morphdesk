@@ -1,5 +1,9 @@
 // Deterministic, rules-based intent detector for MorphDesk.
 // Pure module: no Date.now(), no randomness, no I/O.
+//
+// Known limitations:
+// - Negation is not understood (e.g., "no errors today?" still detects failures).
+// - "today" and "after the deploy" use fixed timestamps for the seeded 1 Dec dataset.
 
 import type { Goal, ServiceName, Stage, StructuredIntent, Urgency } from '../types'
 import type { DetectContext, IntentDetector } from './detector'
@@ -25,7 +29,7 @@ const GOAL_PHRASES: Record<Goal, readonly WeightedPhrase[]> = {
   investigate_failures: [
     { pattern: /\bfail(?:ed|ing|ures?|s)?\b/i, weight: 2 },
     { pattern: /\bdeclin(?:ed|ing|es?)\b/i, weight: 2 },
-    { pattern: /\berrors?\b/i, weight: 2 },
+    { pattern: /\berrors?\b(?!\s+rates?\b)/i, weight: 2 },
     { pattern: /\b(?:timeouts?|timed out)\b/i, weight: 2 },
     { pattern: /\bnot going through\b/i, weight: 1 },
   ],
@@ -57,6 +61,7 @@ const GOAL_PHRASES: Record<Goal, readonly WeightedPhrase[]> = {
     { pattern: /\bfix(?:ed)?\b/i, weight: 2 },
     { pattern: /\brecover(?:ed|ing|y|s)?\b/i, weight: 2 },
     { pattern: /\bback to (?:normal|baseline)\b/i, weight: 2 },
+    { pattern: /\b(?:rollback|rolled back)\b/i, weight: 2 },
     { pattern: /\b(?:rollback worked|did (?:it|that|this|the (?:rollback|deploy|release)) work)\b/i, weight: 2 },
     { pattern: /\bstill broken\b/i, weight: 1 },
   ],
@@ -81,6 +86,11 @@ const URGENT_PATTERN = /\b(?:urgent|urgently|asap|p1|sev\s*-?\s*1|critical)\b/i
 const DEPLOY_TIME_PATTERN = /\b(?:after|since)\s+(?:the\s+)?(?:deploy|deployment|release|rollout)\b/i
 const LUNCH_TIME_PATTERN = /\b(?:since|after)\s+lunch\b/i
 const LAST_HOUR_PATTERN = /\b(?:last|past)\s+(?:(?:1\s+)?hour|60\s+min(?:utes?|s)?)\b/i
+
+// Separate global copies for .replace so the .test patterns above stay stateless.
+const DEPLOY_TIME_REPLACE = new RegExp(DEPLOY_TIME_PATTERN.source, 'gi')
+const LUNCH_TIME_REPLACE = new RegExp(LUNCH_TIME_PATTERN.source, 'gi')
+const LAST_HOUR_REPLACE = new RegExp(LAST_HOUR_PATTERN.source, 'gi')
 
 const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000
 const ONE_HOUR_MS = 60 * 60 * 1000
@@ -128,7 +138,12 @@ function extractEntities(normalized: string): StructuredIntent['entities'] {
     entities.txnType = 'failed'
   }
 
-  if (TIMEOUT_PATTERN.test(normalized)) {
+  const allowsGatewayTimeout =
+    entities.service === undefined ||
+    entities.service === 'payments' ||
+    entities.service === 'checkout'
+
+  if (allowsGatewayTimeout && TIMEOUT_PATTERN.test(normalized)) {
     entities.errorCode = 'GATEWAY_TIMEOUT'
   }
 
@@ -150,7 +165,24 @@ function extractTimeRange(
     from = toIstIso(replayNow - ONE_HOUR_MS)
   }
 
+  if (Date.parse(from) > replayNow) {
+    from = DEFAULT_DAY_START
+  }
+
   return { from, to }
+}
+
+function stripTimeQualifiers(normalized: string): string {
+  return normalized
+    .replace(DEPLOY_TIME_REPLACE, ' ')
+    .replace(LUNCH_TIME_REPLACE, ' ')
+    .replace(LAST_HOUR_REPLACE, ' ')
+}
+
+function goalConfidence(score: number, sum: number): number {
+  if (sum === 0) return 0
+  // Single weak match (score = 1) is capped at 0.50 so it triggers clarification.
+  return roundToTwo((score / sum) * Math.min(1, score / 2))
 }
 
 function extractUrgency(normalized: string, defaultUrgency: Urgency): Urgency {
@@ -187,8 +219,7 @@ function scoreGoals(normalized: string): {
   const top = ranked[0].score
   const second = ranked[1].score
 
-  // Single weak match (top = 1) is capped at 0.50 so it triggers clarification.
-  const confidence = roundToTwo((top / sum) * Math.min(1, top / 2))
+  const confidence = goalConfidence(top, sum)
   const margin = (top - second) / sum
   const needsClarification = confidence < 0.55 || margin < 0.15
 
@@ -197,7 +228,7 @@ function scoreGoals(normalized: string): {
     .filter((item) => item.score > 0)
     .map((item) => ({
       goal: item.goal,
-      confidence: roundToTwo(item.score / sum),
+      confidence: goalConfidence(item.score, sum),
     }))
     .sort((a, b) => b.confidence - a.confidence)
 
@@ -212,7 +243,9 @@ function scoreGoals(normalized: string): {
 export const rulesDetector: IntentDetector = {
   detect(text: string, ctx: DetectContext): StructuredIntent {
     const normalized = normalizeText(text)
-    const { goal, confidence, alternatives, needsClarification } = scoreGoals(normalized)
+    const { goal, confidence, alternatives, needsClarification } = scoreGoals(
+      stripTimeQualifiers(normalized),
+    )
     const stage: Stage = goal === 'verify_recovery' ? 'verify' : 'triage'
 
     return {

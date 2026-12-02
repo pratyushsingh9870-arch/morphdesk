@@ -14,11 +14,13 @@ interface IntentCase {
   text: string
   ctx?: DetectContext
   goal: Goal
+  confidence?: number
   needsClarification: boolean
   service?: ServiceName
   txnType?: string
   errorCode?: string
   from?: string
+  to?: string
   urgency?: Urgency
   stage?: Stage
   minAlternatives?: number
@@ -48,6 +50,7 @@ const CASES: readonly IntentCase[] = [
     name: 'did the rollback fix payments?',
     text: 'did the rollback fix payments?',
     goal: 'verify_recovery',
+    confidence: 1,
     needsClarification: false,
     service: 'payments',
     stage: 'verify',
@@ -111,11 +114,10 @@ const CASES: readonly IntentCase[] = [
     name: 'gateway timeouts since the deploy',
     text: 'gateway timeouts since the deploy',
     goal: 'investigate_failures',
-    needsClarification: true,
+    needsClarification: false,
     service: 'payments',
     errorCode: 'GATEWAY_TIMEOUT',
     from: '2026-12-01T12:55:00+05:30',
-    minAlternatives: 1,
   },
   {
     name: 'checkout timed out',
@@ -354,10 +356,9 @@ const CASES: readonly IntentCase[] = [
     name: 'two-goal tie: slow payments after the deploy',
     text: 'slow payments after the deploy',
     goal: 'diagnose_latency',
-    needsClarification: true,
+    needsClarification: false,
     service: 'payments',
     from: '2026-12-01T12:55:00+05:30',
-    minAlternatives: 1,
   },
   {
     name: 'two-goal tie: errors and latency on checkout',
@@ -392,6 +393,62 @@ const CASES: readonly IntentCase[] = [
     needsClarification: true,
     service: undefined,
   },
+
+  // Regression tests for fixes 1-6
+  {
+    name: 'FIX 1: error rate is metric name, not failure evidence',
+    text: 'is the error rate back to normal',
+    goal: 'verify_recovery',
+    needsClarification: false,
+    stage: 'verify',
+  },
+  {
+    name: 'FIX 2: still failing after the rollback ties investigate_failures and verify_recovery',
+    text: 'still failing after the rollback',
+    goal: 'investigate_failures',
+    needsClarification: true,
+    minAlternatives: 1,
+  },
+  {
+    name: 'FIX 3: errors since the deploy ignores deploy time qualifier in goal scoring',
+    text: 'errors since the deploy',
+    goal: 'investigate_failures',
+    needsClarification: false,
+    from: '2026-12-01T12:55:00+05:30',
+  },
+  {
+    name: 'FIX 4: search timeouts does not set GATEWAY_TIMEOUT',
+    text: 'search timeouts',
+    goal: 'investigate_failures',
+    needsClarification: false,
+    service: 'search',
+    errorCode: undefined,
+  },
+  {
+    name: 'FIX 4: gateway timeouts sets payments and GATEWAY_TIMEOUT',
+    text: 'gateway timeouts',
+    goal: 'investigate_failures',
+    needsClarification: false,
+    service: 'payments',
+    errorCode: 'GATEWAY_TIMEOUT',
+  },
+  {
+    name: 'FIX 5: since lunch before 13:00 IST falls back to day start',
+    text: 'checkout feels weird since lunch',
+    ctx: { replayNow: Date.parse('2026-12-01T12:30:00+05:30'), defaultUrgency: 3 },
+    goal: 'triage_alerts',
+    needsClarification: true,
+    service: 'checkout',
+    from: '2026-12-01T00:00:00+05:30',
+    to: '2026-12-01T12:30:00+05:30',
+  },
+  {
+    name: 'FIX 6: performance overview scores alternatives with same confidence formula',
+    text: 'performance overview',
+    goal: 'diagnose_latency',
+    needsClarification: true,
+    minAlternatives: 1,
+  },
 ]
 
 describe('rulesDetector', () => {
@@ -408,15 +465,18 @@ describe('rulesDetector', () => {
     expect(result.needsClarification).toBe(tc.needsClarification)
     expect(result.confidence).toBeGreaterThanOrEqual(0)
     expect(result.confidence).toBeLessThanOrEqual(1)
-    expect(result.timeRange.to).toBe('2026-12-01T16:45:00+05:30')
+    expect(result.timeRange.to).toBe(tc.to ?? '2026-12-01T16:45:00+05:30')
 
+    if (tc.confidence !== undefined) {
+      expect(result.confidence).toBe(tc.confidence)
+    }
     if ('service' in tc) {
       expect(result.entities.service).toBe(tc.service)
     }
     if (tc.txnType !== undefined) {
       expect(result.entities.txnType).toBe(tc.txnType)
     }
-    if (tc.errorCode !== undefined) {
+    if ('errorCode' in tc) {
       expect(result.entities.errorCode).toBe(tc.errorCode)
     }
     if (tc.from !== undefined) {
@@ -462,5 +522,23 @@ describe('rulesDetector', () => {
     expect(intent.confidence).toBe(0.67)
     expect(intent.needsClarification).toBe(false)
     expect(intent.alternatives).toEqual([{ goal: 'diagnose_latency', confidence: 0.33 }])
+  })
+
+  it('never produces a timeRange where from is later than to across all phrases', () => {
+    for (const tc of CASES) {
+      const ctx = tc.ctx ?? DEFAULT_CTX
+      const result = rulesDetector.detect(tc.text, ctx)
+      expect(Date.parse(result.timeRange.from)).toBeLessThanOrEqual(Date.parse(result.timeRange.to))
+    }
+  })
+
+  it('never gives an alternative higher confidence than the chosen goal across all phrases', () => {
+    for (const tc of CASES) {
+      const ctx = tc.ctx ?? DEFAULT_CTX
+      const result = rulesDetector.detect(tc.text, ctx)
+      for (const alt of result.alternatives) {
+        expect(alt.confidence).toBeLessThanOrEqual(result.confidence)
+      }
+    }
   })
 })
