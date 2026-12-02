@@ -41,10 +41,10 @@ export function PanelFrame({
   const buttonSize = isAnchor
     ? isTouch
       ? 'min-h-11 min-w-11'
-      : 'h-7 w-7'
+      : 'min-h-11 min-w-11 sm:h-7 sm:w-7 sm:min-h-0 sm:min-w-0'
     : isTouch
       ? 'min-h-11 min-w-11'
-      : 'min-h-8 min-w-8'
+      : 'min-h-11 min-w-11 sm:min-h-8 sm:min-w-8'
 
   const iconSize = isAnchor ? 'h-3.5 w-3.5' : 'h-4 w-4'
 
@@ -96,16 +96,18 @@ export function PanelFrame({
   )
 
   // Anchor item renders as a full-width one-line band with a 4px severity border on desktop/tablet,
-  // stacking cleanly into two rows on phone.
+  // stacking title, summary body, and controls cleanly on phone.
   if (isAnchor) {
     return (
       <section
         aria-label={title}
         className={`flex flex-col gap-2 rounded-none border border-rule border-l-4 bg-surface px-4 py-2 sm:flex-row sm:items-center sm:justify-between sm:gap-4 ${ANCHOR_SEVERITY_BORDER[urgency]}`}
       >
-        <div className="flex min-w-0 flex-1 items-center gap-3">
-          <h2 className="shrink-0 text-[0.9375rem] font-bold text-ink">{title}</h2>
-          {isPinned && <span className="shrink-0 text-[0.8125rem] text-morph">Pinned by you</span>}
+        <div className="flex min-w-0 flex-1 flex-col gap-1 sm:flex-row sm:items-center sm:gap-3">
+          <div className="flex w-full items-center gap-2 sm:w-auto">
+            <h2 className="shrink-0 text-[0.9375rem] font-bold text-ink">{title}</h2>
+            {isPinned && <span className="shrink-0 text-[0.8125rem] text-morph">Pinned by you</span>}
+          </div>
           <div className="min-w-0 flex-1">{body}</div>
         </div>
         {topRight}
@@ -130,7 +132,7 @@ export function PanelFrame({
   return (
     <section aria-label={title} className={`flex flex-col gap-3 ${containerStyle}`}>
       <header className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between sm:gap-3">
-        <div className="min-w-0">
+        <div className="w-full min-w-0 sm:w-auto sm:flex-1">
           <h2 className={titleClass}>{title}</h2>
           {(isPinned || isMinVis) && (
             <div className="mt-1 flex flex-wrap gap-2 text-[0.8125rem]">

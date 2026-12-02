@@ -9,7 +9,7 @@ interface ReplayControlProps {
 }
 
 export function ReplayControl({ replayNow, variant, onSelect }: ReplayControlProps) {
-  const minHeight = variant === 'touch' ? 'min-h-11' : 'min-h-10'
+  const desktopMinHeight = variant === 'touch' ? 'sm:min-h-11' : 'sm:min-h-10'
 
   return (
     <div className="flex flex-col gap-1 sm:gap-1.5">
@@ -30,23 +30,28 @@ export function ReplayControl({ replayNow, variant, onSelect }: ReplayControlPro
             <button
               key={preset.id}
               type="button"
+              aria-label={`${time} ${description}`}
               aria-pressed={active}
               onClick={() => onSelect(preset.at)}
-              className={`flex min-h-11 shrink-0 items-center justify-center rounded-[6px] border px-3 py-1.5 text-left sm:shrink sm:flex-col sm:items-start sm:justify-start ${minHeight} ${
+              className={`flex min-h-11 shrink-0 items-center justify-center rounded-[6px] border px-3 py-1.5 text-left sm:shrink sm:flex-col sm:items-start sm:justify-start ${desktopMinHeight} ${
                 active
                   ? 'border-morph bg-surface text-ink'
                   : 'border-rule bg-surface text-muted hover:text-ink'
               }`}
             >
               <span
+                aria-hidden="true"
                 className={`text-[0.9375rem] font-bold tabular-nums ${
                   active ? 'text-morph' : 'text-ink'
                 }`}
               >
                 {time}
               </span>
-              <span className="sr-only sm:not-sr-only sm:text-[0.8125rem] sm:text-muted">
-                {` ${description}`}
+              <span
+                aria-hidden="true"
+                className="hidden sm:inline sm:text-[0.8125rem] sm:text-muted"
+              >
+                {description}
               </span>
             </button>
           )
