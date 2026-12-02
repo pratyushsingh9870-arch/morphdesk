@@ -1,1 +1,50 @@
 @import "tailwindcss";
+
+@theme {
+  --color-mineral: #E9EEEC;
+  --color-surface: #FFFFFF;
+  --color-ink: #16222B;
+  --color-muted: #56656F;
+  --color-rule: #CDD6D3;
+  --color-morph: #0B6E78;
+  --color-sev-1: #B42318;
+  --color-sev-2: #C2410C;
+  --color-sev-3: #A16207;
+  --color-sev-4: #56656F;
+
+  --font-sans: 'Atkinson Hyperlegible', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+@layer base {
+  html,
+  body {
+    background-color: var(--color-mineral);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    font-size: 16px;
+    line-height: 1.5;
+  }
+
+  button:focus-visible,
+  input:focus-visible,
+  [tabindex]:focus-visible {
+    outline: 2px solid var(--color-morph);
+    outline-offset: 2px;
+  }
+}
+
+@keyframes morph-pulse {
+  0% {
+    outline: 2px solid var(--color-morph);
+    outline-offset: 2px;
+  }
+  100% {
+    outline: 2px solid transparent;
+    outline-offset: 6px;
+  }
+}
+
+.morph-added-pulse {
+  animation: morph-pulse 600ms ease-out 1;
+}

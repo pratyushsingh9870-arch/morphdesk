@@ -1,5 +1,5 @@
 import { useEffect, useMemo } from 'react'
-import { buildContext, compose } from './logic'
+import { buildContext, compose, type AppState } from './logic'
 import { useAppStore } from './store'
 import { useUIContext } from './useUIContext'
 
@@ -7,27 +7,31 @@ export function useComposition() {
   const replayNow = useAppStore((s) => s.replayNow)
   const alerts = useAppStore((s) => s.alerts)
   const intent = useAppStore((s) => s.intent)
-  const pendingClarification = useAppStore((s) => s.pendingClarification)
   const urgentFromText = useAppStore((s) => s.urgentFromText)
   const stage = useAppStore((s) => s.stage)
   const overrides = useAppStore((s) => s.overrides)
   const feedback = useAppStore((s) => s.feedback)
   const lastShown = useAppStore((s) => s.lastShown)
-  const recordShown = useAppStore((s) => s.recordShown)
+  const noteShown = useAppStore((s) => s.noteShown)
 
   const env = useUIContext()
 
   const { context, composition } = useMemo(() => {
-    const state = {
+    // Do NOT subscribe to currentShown: noteShown updates currentShown in the
+    // effect below, and only user actions promote currentShown -> lastShown.
+    const state: AppState = {
       replayNow,
       alerts,
       intent,
-      pendingClarification,
+      pendingClarification: null,
       urgentFromText,
       stage,
       overrides,
       feedback,
       lastShown,
+      currentShown: null,
+      lastAction: null,
+      actionSeq: 0,
     }
     const context = buildContext(state, env)
     const composition = compose(state, context)
@@ -36,7 +40,6 @@ export function useComposition() {
     replayNow,
     alerts,
     intent,
-    pendingClarification,
     urgentFromText,
     stage,
     overrides,
@@ -46,8 +49,8 @@ export function useComposition() {
   ])
 
   useEffect(() => {
-    recordShown(composition)
-  }, [composition, recordShown])
+    noteShown(composition)
+  }, [composition, noteShown])
 
   return { composition, context }
 }

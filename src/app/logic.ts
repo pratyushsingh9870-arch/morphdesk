@@ -44,6 +44,9 @@ export interface AppState {
   overrides: Overrides
   feedback: FeedbackState
   lastShown: PreviousLayout | null
+  currentShown: PreviousLayout | null
+  lastAction: string | null
+  actionSeq: number
 }
 
 export const DEFAULT_INTENT: StructuredIntent = {
@@ -78,11 +81,24 @@ export function initialState(): AppState {
     },
     feedback: { weights: {}, pinned: [], hidden: [] },
     lastShown: null,
+    currentShown: null,
+    lastAction: null,
+    actionSeq: 0,
   }
 }
 
 export function currentGoal(s: AppState): Goal {
   return (s.intent ?? DEFAULT_INTENT).goal
+}
+
+// Snapshot the currently visible layout into lastShown and record a user action
+// so hysteresis applies only to panels that were on screen BEFORE the action.
+function beginUserAction(s: AppState, action: string): Partial<AppState> {
+  return {
+    lastShown: s.currentShown,
+    lastAction: action,
+    actionSeq: s.actionSeq + 1,
+  }
 }
 
 export function submitText(s: AppState, text: string): AppState {
@@ -95,6 +111,7 @@ export function submitText(s: AppState, text: string): AppState {
 
   return {
     ...s,
+    ...beginUserAction(s, 'submit'),
     intent: detected,
     stage: detected.stage,
     pendingClarification: null,
@@ -118,6 +135,7 @@ export function chooseGoal(s: AppState, goal: Goal): AppState {
 
   return {
     ...s,
+    ...beginUserAction(s, 'chooseGoal'),
     intent: resolved,
     stage: firstStage,
     pendingClarification: null,
@@ -132,17 +150,32 @@ export function dismissClarification(s: AppState): AppState {
 
 export function setStage(s: AppState, stage: Stage): AppState {
   const normalized = normalizeStage(currentGoal(s), stage).stage
-  return normalized === s.stage ? s : { ...s, stage: normalized }
+  if (normalized === s.stage) return s
+  return {
+    ...s,
+    ...beginUserAction(s, 'stage'),
+    stage: normalized,
+  }
 }
 
 export function goNext(s: AppState): AppState {
   const next = nextStage(currentGoal(s), s.stage)
-  return next ? { ...s, stage: next } : s
+  if (!next) return s
+  return {
+    ...s,
+    ...beginUserAction(s, 'stage'),
+    stage: next,
+  }
 }
 
 export function goBack(s: AppState): AppState {
   const prev = previousStage(currentGoal(s), s.stage)
-  return prev ? { ...s, stage: prev } : s
+  if (!prev) return s
+  return {
+    ...s,
+    ...beginUserAction(s, 'stage'),
+    stage: prev,
+  }
 }
 
 function toggleFeedbackList(
@@ -171,24 +204,45 @@ function toggleFeedbackList(
 
 export function togglePin(s: AppState, componentId: string): AppState {
   const key = feedbackKey(currentGoal(s), componentId)
-  return { ...s, feedback: toggleFeedbackList(s.feedback, 'pinned', key) }
+  return {
+    ...s,
+    ...beginUserAction(s, 'pin'),
+    feedback: toggleFeedbackList(s.feedback, 'pinned', key),
+  }
 }
 
 export function toggleHide(s: AppState, componentId: string): AppState {
   const key = feedbackKey(currentGoal(s), componentId)
-  return { ...s, feedback: toggleFeedbackList(s.feedback, 'hidden', key) }
+  return {
+    ...s,
+    ...beginUserAction(s, 'hide'),
+    feedback: toggleFeedbackList(s.feedback, 'hidden', key),
+  }
 }
 
 export function resetFeedback(s: AppState): AppState {
-  return { ...s, feedback: { weights: {}, pinned: [], hidden: [] } }
+  return {
+    ...s,
+    ...beginUserAction(s, 'reset'),
+    feedback: { weights: {}, pinned: [], hidden: [] },
+  }
 }
 
 export function setReplayNow(s: AppState, ms: number): AppState {
-  return s.replayNow === ms ? s : { ...s, replayNow: ms }
+  if (s.replayNow === ms) return s
+  return {
+    ...s,
+    ...beginUserAction(s, 'replay'),
+    replayNow: ms,
+  }
 }
 
 export function setOverrides(s: AppState, partial: Partial<Overrides>): AppState {
-  return { ...s, overrides: { ...s.overrides, ...partial } }
+  return {
+    ...s,
+    ...beginUserAction(s, 'override'),
+    overrides: { ...s.overrides, ...partial },
+  }
 }
 
 export function setAlerts(s: AppState, alerts: Alert[]): AppState {
@@ -235,9 +289,9 @@ export function compose(s: AppState, ctx: UIContext): Composition {
   })
 }
 
-export function recordShown(s: AppState, c: Composition): AppState {
+export function noteShown(s: AppState, c: Composition): AppState {
   const shownIds = c.layout.items.map((item) => item.id)
-  const prev = s.lastShown
+  const prev = s.currentShown
   if (
     prev &&
     prev.goal === c.goal &&
@@ -250,6 +304,6 @@ export function recordShown(s: AppState, c: Composition): AppState {
 
   return {
     ...s,
-    lastShown: { goal: c.goal, stage: c.stage, shownIds },
+    currentShown: { goal: c.goal, stage: c.stage, shownIds },
   }
 }

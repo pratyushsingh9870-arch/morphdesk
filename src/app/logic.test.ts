@@ -12,7 +12,7 @@ import {
   goBack,
   goNext,
   initialState,
-  recordShown,
+  noteShown,
   resetFeedback,
   setAlerts,
   setOverrides,
@@ -245,12 +245,69 @@ describe('replay clock, context overrides, compose and recordShown', () => {
     expect(c.layout.items.length).toBeGreaterThanOrEqual(3)
   })
 
-  it('recordShown returns the exact same state object when nothing changed', () => {
+  it('noteShown updates currentShown without changing lastShown and returns the same state when unchanged', () => {
     const s0 = initialState()
     const c0 = compose(s0, buildContext(s0, DESKTOP_ENV))
-    const s1 = recordShown(s0, c0)
+    const s1 = noteShown(s0, c0)
     expect(s1).not.toBe(s0)
-    expect(recordShown(s1, c0)).toBe(s1)
+    expect(s1.currentShown).toEqual({
+      goal: c0.goal,
+      stage: c0.stage,
+      shownIds: c0.layout.items.map((i) => i.id),
+    })
+    expect(s1.lastShown).toBeNull()
+    expect(noteShown(s1, c0)).toBe(s1)
+  })
+
+  it('applies stability only after a user action within the same goal and stage, never right after submitText or goal change', () => {
+    const s0 = noteShown(initialState(), compose(initialState(), buildContext(initialState(), DESKTOP_ENV)))
+    // 1. submitText changes goal to investigate_failures -> fresh compose has NO stability term
+    const s1 = submitText(s0, "investigate today's failed transactions")
+    expect(s1.lastAction).toBe('submit')
+    expect(s1.actionSeq).toBe(1)
+    const c1 = compose(s1, buildContext(s1, DESKTOP_ENV))
+    for (const item of c1.layout.items) {
+      expect(item.reasons.some((r) => r.term === 'stability')).toBe(false)
+    }
+
+    // 2. noteShown sets currentShown only -> recomposing still has NO stability term
+    const s2 = noteShown(s1, c1)
+    const c2 = compose(s2, buildContext(s2, DESKTOP_ENV))
+    for (const item of c2.layout.items) {
+      expect(item.reasons.some((r) => r.term === 'stability')).toBe(false)
+    }
+
+    // 3. setReplayNow within the same goal and stage promotes currentShown -> lastShown, so items DO get stability
+    const s3 = setReplayNow(s2, ist('14:15'))
+    expect(s3.lastAction).toBe('replay')
+    expect(s3.actionSeq).toBe(2)
+    const c3 = compose(s3, buildContext(s3, DESKTOP_ENV))
+    expect(c3.layout.items.some((item) => item.reasons.some((r) => r.term === 'stability'))).toBe(true)
+
+    // 4. goal change drops stability even though lastShown is populated
+    const s4 = submitText(noteShown(s3, c3), 'why is search slow')
+    const c4 = compose(s4, buildContext(s4, DESKTOP_ENV))
+    for (const item of c4.layout.items) {
+      expect(item.reasons.some((r) => r.term === 'stability')).toBe(false)
+    }
+  })
+
+  it('tracks lastAction and actionSeq on user actions, not on setAlerts or noteShown', () => {
+    const s0 = initialState()
+    expect(s0.lastAction).toBeNull()
+    expect(s0.actionSeq).toBe(0)
+
+    const s1 = setAlerts(s0, [alert(1, '13:10')])
+    expect(s1.lastAction).toBeNull()
+    expect(s1.actionSeq).toBe(0)
+
+    const s2 = noteShown(s1, compose(s1, buildContext(s1, DESKTOP_ENV)))
+    expect(s2.lastAction).toBeNull()
+    expect(s2.actionSeq).toBe(0)
+
+    const s3 = togglePin(s2, 'alert-feed')
+    expect(s3.lastAction).toBe('pin')
+    expect(s3.actionSeq).toBe(1)
   })
 })
 
@@ -270,14 +327,14 @@ describe('immutability (deep-frozen inputs)', () => {
     expect(base.feedback.pinned).toEqual([feedbackKey('triage_alerts', 'alert-feed')])
   })
 
-  it('chooseGoal, setStage and recordShown do not mutate frozen input state', () => {
+  it('chooseGoal, setStage and noteShown do not mutate frozen input state', () => {
     const pending = deepFreeze(submitText(initialState(), 'checkout feels weird since lunch'))
     const resolved = deepFreeze(chooseGoal(pending, 'assess_deploy'))
     const moved = deepFreeze(setStage(resolved, 'diagnose'))
     const comp = compose(moved, buildContext(moved, DESKTOP_ENV))
-    const recorded = recordShown(moved, comp)
-    expect(recorded.lastShown?.goal).toBe('assess_deploy')
-    expect(recorded.lastShown?.stage).toBe('diagnose')
-    expect(moved.lastShown).toBeNull()
+    const recorded = noteShown(moved, comp)
+    expect(recorded.currentShown?.goal).toBe('assess_deploy')
+    expect(recorded.currentShown?.stage).toBe('diagnose')
+    expect(moved.currentShown).toBeNull()
   })
 })

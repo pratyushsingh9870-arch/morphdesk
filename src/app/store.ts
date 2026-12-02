@@ -8,7 +8,7 @@ import {
   goBack,
   goNext,
   initialState,
-  recordShown,
+  noteShown,
   resetFeedback,
   setAlerts,
   setOverrides,
@@ -72,7 +72,7 @@ export interface AppActions {
   setReplayNow: (ms: number) => void
   setOverrides: (partial: Partial<Overrides>) => void
   setAlerts: (alerts: Alert[]) => void
-  recordShown: (composition: Composition) => void
+  noteShown: (composition: Composition) => void
 }
 
 export const useAppStore = create<AppState & AppActions>()((set) => ({
@@ -106,7 +106,7 @@ export const useAppStore = create<AppState & AppActions>()((set) => ({
   setReplayNow: (ms) => set((s) => setReplayNow(s, ms)),
   setOverrides: (partial) => set((s) => setOverrides(s, partial)),
   setAlerts: (alerts) => set((s) => setAlerts(s, alerts)),
-  recordShown: (composition) => set((s) => recordShown(s, composition)),
+  noteShown: (composition) => set((s) => noteShown(s, composition)),
 }))
 
 export async function loadAlerts(): Promise<void> {
