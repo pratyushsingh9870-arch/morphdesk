@@ -4,6 +4,7 @@ import type { Composition } from '../engine/compose'
 import { dataService } from '../data/dataService'
 import {
   chooseGoal,
+  clearSimulated,
   dismissClarification,
   goBack,
   goNext,
@@ -13,12 +14,16 @@ import {
   setAlerts,
   setOverrides,
   setReplayNow,
+  setSimulated,
   setStage,
+  setView,
   submitText,
   toggleHide,
   togglePin,
   type AppState,
   type Overrides,
+  type SimulatedContext,
+  type ViewMode,
 } from './logic'
 
 const FEEDBACK_STORAGE_KEY = 'morphdesk.feedback.v1'
@@ -71,6 +76,9 @@ export interface AppActions {
   resetFeedback: () => void
   setReplayNow: (ms: number) => void
   setOverrides: (partial: Partial<Overrides>) => void
+  setSimulated: (partial: Partial<SimulatedContext>) => void
+  clearSimulated: () => void
+  setView: (view: ViewMode) => void
   setAlerts: (alerts: Alert[]) => void
   noteShown: (composition: Composition) => void
 }
@@ -105,6 +113,9 @@ export const useAppStore = create<AppState & AppActions>()((set) => ({
     }),
   setReplayNow: (ms) => set((s) => setReplayNow(s, ms)),
   setOverrides: (partial) => set((s) => setOverrides(s, partial)),
+  setSimulated: (partial) => set((s) => setSimulated(s, partial)),
+  clearSimulated: () => set((s) => clearSimulated(s)),
+  setView: (view) => set((s) => setView(s, view)),
   setAlerts: (alerts) => set((s) => setAlerts(s, alerts)),
   noteShown: (composition) => set((s) => noteShown(s, composition)),
 }))

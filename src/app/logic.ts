@@ -14,10 +14,21 @@ import type {
 import { composeLayout, type Composition, type PreviousLayout } from '../engine/compose'
 import { nextStage, normalizeStage, previousStage, STAGE_PATHS } from '../engine/navigation'
 import { feedbackKey } from '../engine/score'
+import { staticLayout } from '../engine/staticLayout'
 import { rulesDetector } from '../intent/rulesDetector'
 import { MANIFESTS } from '../registry/manifests'
 import { DEFAULT_REPLAY_NOW, toIstIso } from './clock'
 import { activeUrgency } from './urgency'
+
+export type ViewMode = 'adaptive' | 'static'
+
+export interface SimulatedContext {
+  device?: Device
+  urgency?: Urgency
+  largeText?: boolean
+  pointer?: 'fine' | 'coarse'
+  keyboardOnly?: boolean
+}
 
 export interface Overrides {
   device: Device | null
@@ -42,6 +53,8 @@ export interface AppState {
   urgentFromText: boolean
   stage: Stage
   overrides: Overrides
+  simulated: SimulatedContext
+  view: ViewMode
   feedback: FeedbackState
   lastShown: PreviousLayout | null
   currentShown: PreviousLayout | null
@@ -79,6 +92,8 @@ export function initialState(): AppState {
       keyboardOnly: false,
       reducedMotion: null,
     },
+    simulated: {},
+    view: 'adaptive',
     feedback: { weights: {}, pinned: [], hidden: [] },
     lastShown: null,
     currentShown: null,
@@ -252,6 +267,63 @@ export function setReplayNow(s: AppState, ms: number): AppState {
   }
 }
 
+function cleanSimulated(next: SimulatedContext): SimulatedContext {
+  const out: SimulatedContext = {}
+  if (next.device !== undefined) out.device = next.device
+  if (next.urgency !== undefined) out.urgency = next.urgency
+  if (next.largeText !== undefined) out.largeText = next.largeText
+  if (next.pointer !== undefined) out.pointer = next.pointer
+  if (next.keyboardOnly !== undefined) out.keyboardOnly = next.keyboardOnly
+  return out
+}
+
+function sameSimulated(a: SimulatedContext, b: SimulatedContext): boolean {
+  return (
+    a.device === b.device &&
+    a.urgency === b.urgency &&
+    a.largeText === b.largeText &&
+    a.pointer === b.pointer &&
+    a.keyboardOnly === b.keyboardOnly
+  )
+}
+
+export function setSimulated(s: AppState, partial: Partial<SimulatedContext>): AppState {
+  const next = cleanSimulated({ ...s.simulated, ...partial })
+  if (sameSimulated(s.simulated, next)) return s
+
+  let action = 'simulated'
+  if ('device' in partial && partial.device !== s.simulated.device) {
+    action = `simulated:device:${partial.device ?? 'auto'}`
+  } else if ('urgency' in partial && partial.urgency !== s.simulated.urgency) {
+    action = 'simulated:urgency'
+  }
+
+  return {
+    ...s,
+    ...beginUserAction(s, action),
+    simulated: next,
+  }
+}
+
+export function clearSimulated(s: AppState): AppState {
+  if (Object.keys(s.simulated).length === 0) return s
+  const action = s.simulated.device !== undefined ? 'simulated:device:auto' : 'clearSimulated'
+  return {
+    ...s,
+    ...beginUserAction(s, action),
+    simulated: {},
+  }
+}
+
+export function setView(s: AppState, view: ViewMode): AppState {
+  if (s.view === view) return s
+  return {
+    ...s,
+    ...beginUserAction(s, `view:${view}`),
+    view,
+  }
+}
+
 export function setOverrides(s: AppState, partial: Partial<Overrides>): AppState {
   return {
     ...s,
@@ -264,16 +336,49 @@ export function setAlerts(s: AppState, alerts: Alert[]): AppState {
   return { ...s, alerts }
 }
 
-export function buildContext(s: AppState, env: UIEnv): UIContext {
-  const device = s.overrides.device ?? env.device
+function resolveInput(
+  s: AppState,
+  env: UIEnv,
+): { pointer: UIContext['pointer']; keyboardOnly: boolean } {
+  // Explicit simulated input overrides device defaults.
+  if (s.simulated.pointer === 'coarse') {
+    return { pointer: 'coarse', keyboardOnly: s.simulated.keyboardOnly ?? false }
+  }
+  if (s.simulated.keyboardOnly === true) {
+    return { pointer: s.simulated.pointer ?? 'fine', keyboardOnly: true }
+  }
+  if (s.simulated.pointer !== undefined || s.simulated.keyboardOnly !== undefined) {
+    return {
+      pointer: s.simulated.pointer ?? env.pointer,
+      keyboardOnly: s.simulated.keyboardOnly ?? s.overrides.keyboardOnly,
+    }
+  }
+
+  // Input Auto: simulated phone/tablet implies touch; simulated desktop or auto uses detected env.
+  if (s.simulated.device === 'phone' || s.simulated.device === 'tablet') {
+    return { pointer: 'coarse', keyboardOnly: false }
+  }
+  if (s.simulated.device === 'desktop') {
+    return { pointer: env.pointer, keyboardOnly: false }
+  }
+
+  // Legacy overrides fallback when no simulated input or device is active.
   const pointer =
     s.overrides.device === 'phone'
       ? 'coarse'
       : s.overrides.device === 'desktop'
         ? 'fine'
         : env.pointer
+  return { pointer, keyboardOnly: s.overrides.keyboardOnly }
+}
+
+export function buildContext(s: AppState, env: UIEnv): UIContext {
+  const device = s.simulated.device ?? s.overrides.device ?? env.device
+  const { pointer, keyboardOnly } = resolveInput(s, env)
   const urgency =
-    s.overrides.urgency ?? (s.urgentFromText ? 1 : activeUrgency(s.alerts, s.replayNow))
+    s.simulated.urgency ??
+    s.overrides.urgency ??
+    (s.urgentFromText ? 1 : activeUrgency(s.alerts, s.replayNow))
 
   return {
     device,
@@ -282,14 +387,32 @@ export function buildContext(s: AppState, env: UIEnv): UIContext {
     urgency,
     stage: s.stage,
     a11y: {
-      largeText: s.overrides.largeText,
-      keyboardOnly: s.overrides.keyboardOnly,
+      largeText: s.simulated.largeText ?? s.overrides.largeText,
+      keyboardOnly,
       reducedMotion: s.overrides.reducedMotion ?? env.prefersReducedMotion,
     },
   }
 }
 
 export function compose(s: AppState, ctx: UIContext): Composition {
+  if (s.view === 'static') {
+    const goal = currentGoal(s)
+    const { stage, changed: stageChanged } = normalizeStage(goal, ctx.stage)
+    const layout = staticLayout(MANIFESTS, ctx)
+    const used = MANIFESTS.reduce((sum, manifest) => sum + manifest.densityCost, 0)
+    return {
+      layout,
+      goal,
+      stage,
+      stageChanged,
+      pressure: 0,
+      budget: { units: used, used, maxItems: MANIFESTS.length },
+      overBudget: false,
+      lowConfidence: false,
+      excluded: [],
+    }
+  }
+
   const effectiveIntent: StructuredIntent = s.intent ?? {
     ...DEFAULT_INTENT,
     timeRange: { from: DEFAULT_INTENT.timeRange.from, to: toIstIso(s.replayNow) },

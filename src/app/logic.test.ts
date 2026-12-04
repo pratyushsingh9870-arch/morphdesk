@@ -6,6 +6,7 @@ import {
   DEFAULT_INTENT,
   buildContext,
   chooseGoal,
+  clearSimulated,
   compose,
   currentGoal,
   dismissClarification,
@@ -17,12 +18,15 @@ import {
   setAlerts,
   setOverrides,
   setReplayNow,
+  setSimulated,
   setStage,
+  setView,
   submitText,
   toggleHide,
   togglePin,
   type UIEnv,
 } from './logic'
+import { useAppStore } from './store'
 import { activeUrgency } from './urgency'
 
 const DESKTOP_ENV: UIEnv = {
@@ -394,5 +398,142 @@ describe('immutability (deep-frozen inputs)', () => {
     expect(recorded.currentShown?.goal).toBe('assess_deploy')
     expect(recorded.currentShown?.stage).toBe('diagnose')
     expect(moved.currentShown).toBeNull()
+  })
+})
+
+describe('Context Lab simulation and static view', () => {
+  const PHONE_ENV: UIEnv = {
+    device: 'phone',
+    viewport: { w: 393, h: 844 },
+    pointer: 'coarse',
+    prefersReducedMotion: false,
+  }
+
+  it('buildContext applies every simulated field over detected and alert/text urgency, and clearSimulated restores detected values', () => {
+    const base = setAlerts(submitText(initialState(), 'urgent: payments failing'), [alert(3, '13:10')])
+    expect(base.urgentFromText).toBe(true)
+
+    const simulatedState = setSimulated(base, {
+      device: 'phone',
+      urgency: 4,
+      largeText: true,
+      pointer: 'fine',
+      keyboardOnly: true,
+    })
+
+    expect(buildContext(simulatedState, DESKTOP_ENV)).toEqual({
+      device: 'phone',
+      viewport: DESKTOP_ENV.viewport,
+      pointer: 'fine',
+      urgency: 4,
+      stage: 'triage',
+      a11y: { largeText: true, keyboardOnly: true, reducedMotion: false },
+    })
+
+    const cleared = clearSimulated(simulatedState)
+    expect(cleared.simulated).toEqual({})
+    expect(buildContext(cleared, DESKTOP_ENV)).toEqual({
+      device: 'desktop',
+      viewport: DESKTOP_ENV.viewport,
+      pointer: 'fine',
+      urgency: 1,
+      stage: 'triage',
+      a11y: { largeText: false, keyboardOnly: false, reducedMotion: false },
+    })
+  })
+
+  it('Input Auto sets coarse/non-keyboard on simulated phone or tablet and detected values on simulated desktop or no simulated device', () => {
+    const simulatedPhone = setSimulated(initialState(), { device: 'phone' })
+    expect(buildContext(simulatedPhone, DESKTOP_ENV)).toMatchObject({
+      device: 'phone',
+      pointer: 'coarse',
+      a11y: { keyboardOnly: false },
+    })
+
+    const simulatedTablet = setSimulated(initialState(), { device: 'tablet' })
+    expect(buildContext(simulatedTablet, DESKTOP_ENV)).toMatchObject({
+      device: 'tablet',
+      pointer: 'coarse',
+      a11y: { keyboardOnly: false },
+    })
+
+    const coarseEnv: UIEnv = {
+      device: 'tablet',
+      viewport: { w: 820, h: 1180 },
+      pointer: 'coarse',
+      prefersReducedMotion: false,
+    }
+    const simulatedDesktop = setSimulated(initialState(), { device: 'desktop' })
+    expect(buildContext(simulatedDesktop, coarseEnv)).toMatchObject({
+      device: 'desktop',
+      pointer: 'coarse',
+      a11y: { keyboardOnly: false },
+    })
+    expect(buildContext(initialState(), DESKTOP_ENV)).toMatchObject({
+      device: 'desktop',
+      pointer: 'fine',
+      a11y: { keyboardOnly: false },
+    })
+  })
+
+  it('simulating phone + P1 at 13:20 with "why are payments failing?" produces the same LayoutSpec (including variant "touch") as real phone P1', () => {
+    const base = setReplayNow(initialState(), ist('13:20'))
+    const queried = submitText(base, 'why are payments failing?')
+
+    const simulatedState = setSimulated(queried, { device: 'phone', urgency: 1 })
+    const simulatedContext = buildContext(simulatedState, DESKTOP_ENV)
+    const simulatedLayout = compose(simulatedState, simulatedContext).layout
+
+    const realAlertsState = setAlerts(queried, [alert(1, '13:10')])
+    const realContext = buildContext(realAlertsState, PHONE_ENV)
+    expect(realContext.pointer).toBe('coarse')
+    expect(realContext.a11y.keyboardOnly).toBe(false)
+    const realLayout = compose(realAlertsState, realContext).layout
+
+    expect(simulatedLayout).toEqual(realLayout)
+    for (const item of simulatedLayout.items) {
+      expect(item.variant).toBe('touch')
+    }
+  })
+
+  it('compose returns all 15 panels in static view regardless of intent or pins', () => {
+    const pinned = togglePin(submitText(initialState(), 'why are payments failing?'), 'volume-chart')
+    const staticState = setView(pinned, 'static')
+    const comp = compose(staticState, buildContext(staticState, DESKTOP_ENV))
+    expect(comp.layout.items).toHaveLength(15)
+    expect(comp.excluded).toEqual([])
+  })
+
+  it('does not write simulated state or view to localStorage', () => {
+    const storage = new Map<string, string>()
+    const originalWindow = (globalThis as { window?: unknown }).window
+    ;(globalThis as { window?: unknown }).window = {
+      localStorage: {
+        getItem: (k: string) => storage.get(k) ?? null,
+        setItem: (k: string, v: string) => {
+          storage.set(k, v)
+        },
+      },
+    }
+
+    try {
+      useAppStore.getState().setSimulated({ device: 'phone', urgency: 1, largeText: true })
+      useAppStore.getState().setView('static')
+      expect(storage.size).toBe(0)
+
+      useAppStore.getState().togglePin('alert-feed')
+      expect(Array.from(storage.keys())).toEqual(['morphdesk.feedback.v1'])
+
+      // Clean store back to defaults.
+      useAppStore.getState().clearSimulated()
+      useAppStore.getState().setView('adaptive')
+      useAppStore.getState().resetFeedback()
+    } finally {
+      if (originalWindow === undefined) {
+        delete (globalThis as { window?: unknown }).window
+      } else {
+        ;(globalThis as { window?: unknown }).window = originalWindow
+      }
+    }
   })
 })

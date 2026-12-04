@@ -1,5 +1,14 @@
-import type { Goal } from '../types'
+import type { Device, Goal } from '../types'
 import type { ExclusionReason } from '../engine/compose'
+
+export const DEVICE_LABELS: Record<Device, string> = {
+  desktop: 'Desktop',
+  tablet: 'Tablet',
+  phone: 'Phone',
+}
+
+export const STATIC_WHY_MESSAGE =
+  'Static dashboard: every panel in a fixed order. Nothing adapts to your question, the device or the urgency.'
 
 export const GOAL_LABELS: Record<Goal, string> = {
   investigate_failures: 'Investigate failures',

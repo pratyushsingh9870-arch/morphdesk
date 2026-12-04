@@ -129,4 +129,28 @@ describe('diffLayouts and summarizeChange', () => {
     })
     expect(summarizeChange(first, titleOf)).toBe('2 panels left out (see Why this layout).')
   })
+
+  it('produces a concise two-sentence device-switch summary when device simulation changes panel count', () => {
+    const desktopIds = [
+      'incident-summary',
+      'failure-breakdown',
+      'failed-txn-table',
+      'error-rate-chart',
+      'correlation-hints',
+      'deploy-timeline',
+    ]
+    const phoneIds = ['incident-summary', 'failed-txn-table', 'failure-breakdown']
+    const diff = diffLayouts(desktopIds, phoneIds)
+
+    const summary = summarizeChange(diff, titleOf, {
+      action: 'simulated:device:phone',
+      device: 'phone',
+      prevCount: desktopIds.length,
+      nextCount: phoneIds.length,
+    })
+
+    expect(summary).toBe(
+      'Switched to phone. Showing 3 panels instead of 6; Failed transactions moved up.',
+    )
+  })
 })

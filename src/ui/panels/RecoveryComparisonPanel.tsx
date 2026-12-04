@@ -224,7 +224,7 @@ export function RecoveryComparisonPanel({
                         narrow ? 'flex-col items-stretch gap-1' : 'items-center gap-3'
                       } ${rowHeight}`}
                     >
-                      <div className="flex items-center justify-between gap-2 sm:w-56 sm:shrink-0">
+                      <div className="flex items-center justify-between gap-2 @min-[480px]:w-56 @min-[480px]:shrink-0">
                         <span className={`${textSize} text-muted`}>{phase.label}</span>
                         {narrow && (
                           <span

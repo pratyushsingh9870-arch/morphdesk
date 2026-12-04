@@ -10,6 +10,8 @@ export function useComposition() {
   const urgentFromText = useAppStore((s) => s.urgentFromText)
   const stage = useAppStore((s) => s.stage)
   const overrides = useAppStore((s) => s.overrides)
+  const simulated = useAppStore((s) => s.simulated)
+  const view = useAppStore((s) => s.view)
   const feedback = useAppStore((s) => s.feedback)
   const lastShown = useAppStore((s) => s.lastShown)
   const noteShown = useAppStore((s) => s.noteShown)
@@ -27,6 +29,8 @@ export function useComposition() {
       urgentFromText,
       stage,
       overrides,
+      simulated,
+      view,
       feedback,
       lastShown,
       currentShown: null,
@@ -43,14 +47,17 @@ export function useComposition() {
     urgentFromText,
     stage,
     overrides,
+    simulated,
+    view,
     feedback,
     lastShown,
     env,
   ])
 
   useEffect(() => {
+    if (view === 'static') return
     noteShown(composition)
-  }, [composition, noteShown])
+  }, [composition, noteShown, view])
 
-  return { composition, context }
+  return { composition, context, env, view, simulated }
 }

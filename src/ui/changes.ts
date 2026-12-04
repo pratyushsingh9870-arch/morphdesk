@@ -1,5 +1,7 @@
 // Pure layout diffing and concise summary for ChangeStrip.
 
+import type { Device } from '../types'
+
 export interface LayoutDiff {
   added: string[]
   removed: string[]
@@ -47,10 +49,47 @@ function formatCappedNames(names: readonly string[]): string {
   return `${names[0]}, ${names[1]}, and ${remaining} more`
 }
 
+export interface ChangeSummaryOptions {
+  action?: string | null
+  device?: Device
+  prevCount?: number
+  nextCount?: number
+}
+
+function switchedDeviceName(action: string, fallbackDevice?: Device): string {
+  const target = action.slice('simulated:device:'.length)
+  if (target === 'desktop' || target === 'tablet' || target === 'phone') {
+    return target
+  }
+  return fallbackDevice ?? 'detected device'
+}
+
 export function summarizeChange(
   diff: LayoutDiff,
   titleOf: (id: string) => string,
+  options?: ChangeSummaryOptions,
 ): string {
+  if (options?.action?.startsWith('simulated:device:')) {
+    const firstSentence = `Switched to ${switchedDeviceName(options.action, options.device)}.`
+    const { prevCount, nextCount } = options
+
+    if (prevCount !== undefined && nextCount !== undefined && prevCount !== nextCount) {
+      const countClause = `Showing ${nextCount} ${nextCount === 1 ? 'panel' : 'panels'} instead of ${prevCount}`
+      if (diff.movedUp.length > 0) {
+        return `${firstSentence} ${countClause}; ${formatCappedNames(diff.movedUp.map(titleOf))} moved up.`
+      }
+      if (diff.added.length > 0) {
+        return `${firstSentence} ${countClause}; added ${formatCappedNames(diff.added.map(titleOf))}.`
+      }
+      return `${firstSentence} ${countClause}.`
+    }
+
+    const detail = summarizeChange(diff, titleOf)
+    if (!detail) return firstSentence
+    const firstDetail = detail.split('. ')[0]
+    return `${firstSentence} ${firstDetail.endsWith('.') ? firstDetail : `${firstDetail}.`}`
+  }
+
   const addedSentence =
     diff.added.length > 0 ? `Added ${formatCappedNames(diff.added.map(titleOf))}.` : ''
 
