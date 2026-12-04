@@ -17,6 +17,8 @@ import {
   pickLatencyService,
   summarizeLatencySeries,
 } from './LatencyChartPanel'
+import { MANIFESTS } from '../../registry/manifests'
+import { PANEL_COMPONENTS } from './registry'
 import { NARROW_PANEL_PX, isNarrowPanel } from './useContainerWidth'
 
 const ist = (hhmm: string) => `2026-12-01T${hhmm}:00+05:30`
@@ -275,5 +277,14 @@ describe('narrow-width panel helpers', () => {
       gatewayAndError: 'gateway-a, UNKNOWN',
       amount: '₹1,240',
     })
+  })
+})
+
+describe('REGISTRY COMPLETENESS', () => {
+  it('every component id in MANIFESTS has a registered panel implementation in PANEL_COMPONENTS', () => {
+    for (const manifest of MANIFESTS) {
+      expect(PANEL_COMPONENTS[manifest.id]).toBeDefined()
+    }
+    expect(Object.keys(PANEL_COMPONENTS)).toHaveLength(MANIFESTS.length)
   })
 })

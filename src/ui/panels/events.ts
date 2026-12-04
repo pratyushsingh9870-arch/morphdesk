@@ -1,10 +1,11 @@
-import type { Alert, Deploy, MetricPoint, ServiceName, Urgency } from '../../types'
+import type { Alert, Deploy, LogEvent, MetricPoint, ServiceName, Urgency } from '../../types'
 import { formatIst } from '../../app/clock'
 import { activeUrgency } from '../../app/urgency'
 import { SERVICES } from '../../data/seed'
 import {
   aggregateRecovery,
   detectIncidentWindow,
+  isServiceName,
   recoveryVerdict,
   serviceUsual,
 } from './metrics'
@@ -61,6 +62,23 @@ export interface IncidentTimelineEvent {
 
 export interface IncidentTimelineData {
   events: IncidentTimelineEvent[]
+  headline: string
+}
+
+export interface GroupedLogRow {
+  key: string
+  service: ServiceName
+  level: LogEvent['level']
+  message: string
+  count: number
+  lastTimeMs: number
+  lastTimeLabel: string
+  summaryText: string
+}
+
+export interface RelatedLogsData {
+  totalMatches: number
+  groups: GroupedLogRow[]
   headline: string
 }
 
@@ -363,6 +381,126 @@ export function buildIncidentTimeline(input: {
 
   return {
     events,
+    headline,
+  }
+}
+
+const LOG_LEVEL_RANK: Record<LogEvent['level'], number> = {
+  error: 0,
+  warn: 1,
+  info: 2,
+}
+
+export function groupRelatedLogs(input: {
+  logs: readonly LogEvent[]
+  fromMs: number
+  toMs: number
+  replayNow: number
+  service?: string
+  errorCode?: string
+  txnType?: string
+}): RelatedLogsData {
+  const { logs, fromMs, toMs, replayNow, service, errorCode, txnType } = input
+  const effectiveToMs = Math.min(toMs, replayNow)
+
+  const hasServiceFilter = isServiceName(service)
+  const hasErrorFilter = Boolean(errorCode && errorCode.trim())
+  const hasTxnFilter = Boolean(txnType && txnType.trim())
+  const hasEntityFilter = hasServiceFilter || hasErrorFilter || hasTxnFilter
+
+  const errorNeedle = errorCode?.trim().toLowerCase() ?? ''
+  const txnNeedle = txnType?.trim().toLowerCase() ?? ''
+
+  const matched: Array<{ log: LogEvent; timeMs: number }> = []
+  for (const log of logs) {
+    const timeMs = Date.parse(log.at)
+    if (!Number.isFinite(timeMs) || timeMs < fromMs || timeMs > effectiveToMs) continue
+
+    if (hasEntityFilter) {
+      if (hasServiceFilter && log.service !== service) continue
+      if (hasErrorFilter && !log.message.toLowerCase().includes(errorNeedle)) continue
+      if (hasTxnFilter) {
+        const isFailedQuery = txnNeedle === 'failed'
+        const matchesFailed =
+          log.level === 'error' ||
+          log.level === 'warn' ||
+          log.message.toLowerCase().includes(txnNeedle)
+        if (isFailedQuery ? !matchesFailed : !log.message.toLowerCase().includes(txnNeedle)) {
+          continue
+        }
+      }
+    } else if (log.level !== 'warn' && log.level !== 'error') {
+      continue
+    }
+
+    matched.push({ log, timeMs })
+  }
+
+  const map = new Map<
+    string,
+    {
+      service: ServiceName
+      level: LogEvent['level']
+      message: string
+      count: number
+      lastTimeMs: number
+    }
+  >()
+
+  for (const { log, timeMs } of matched) {
+    const key = `${log.service}::${log.message}`
+    const prev = map.get(key)
+    if (prev) {
+      prev.count += 1
+      if (timeMs > prev.lastTimeMs) prev.lastTimeMs = timeMs
+      if (LOG_LEVEL_RANK[log.level] < LOG_LEVEL_RANK[prev.level]) {
+        prev.level = log.level
+      }
+    } else {
+      map.set(key, {
+        service: log.service,
+        level: log.level,
+        message: log.message,
+        count: 1,
+        lastTimeMs: timeMs,
+      })
+    }
+  }
+
+  const groups: GroupedLogRow[] = Array.from(map.entries())
+    .map(([key, item]) => {
+      const lastTimeLabel = formatIst(item.lastTimeMs)
+      const countText = `${item.count} ${item.count === 1 ? 'time' : 'times'}`
+      return {
+        key,
+        service: item.service,
+        level: item.level,
+        message: item.message,
+        count: item.count,
+        lastTimeMs: item.lastTimeMs,
+        lastTimeLabel,
+        summaryText: `${item.message}, ${countText}, last at ${lastTimeLabel}`,
+      }
+    })
+    .sort(
+      (a, b) =>
+        b.lastTimeMs - a.lastTimeMs ||
+        b.count - a.count ||
+        a.service.localeCompare(b.service) ||
+        a.message.localeCompare(b.message),
+    )
+
+  const totalMatches = matched.length
+  let headline: string
+  if (totalMatches === 0) {
+    headline = `No matching log entries between ${formatIst(fromMs)} and ${formatIst(effectiveToMs)}. Widen the time range or clear filters to see more logs.`
+  } else {
+    headline = `${totalMatches} matching ${totalMatches === 1 ? 'log entry' : 'log entries'} across ${groups.length} ${groups.length === 1 ? 'group' : 'groups'}.`
+  }
+
+  return {
+    totalMatches,
+    groups,
     headline,
   }
 }

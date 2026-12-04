@@ -13,6 +13,7 @@ import {
 import type { Alert, ServiceName } from '../../types'
 import {
   buildIncidentTimeline,
+  groupRelatedLogs,
   isAlertActive,
   shapeAlertFeed,
   shapeDeployTimeline,
@@ -246,5 +247,59 @@ describe('IncidentTimeline helpers', () => {
       const alertEvents = tl.events.filter((e) => e.kind === 'alert')
       expect(alertEvents.every((e) => e.severity === 1 || e.severity === 2)).toBe(true)
     }
+  })
+})
+
+describe('groupRelatedLogs', () => {
+  it('sum of group counts equals matching raw events and all groups <= replayNow at all 5 presets', async () => {
+    const allLogs = seed.logs
+
+    for (const preset of REPLAY_PRESETS) {
+      const defaultGrouped = groupRelatedLogs({
+        logs: allLogs,
+        fromMs: DAY_START_MS,
+        toMs: preset.at,
+        replayNow: preset.at,
+      })
+      const rawWarnError = allLogs.filter((l) => {
+        const ms = Date.parse(l.at)
+        return (
+          ms >= DAY_START_MS &&
+          ms <= preset.at &&
+          (l.level === 'warn' || l.level === 'error')
+        )
+      })
+      const sumCounts = defaultGrouped.groups.reduce((acc, g) => acc + g.count, 0)
+      expect(sumCounts).toBe(rawWarnError.length)
+      expect(defaultGrouped.totalMatches).toBe(rawWarnError.length)
+      expect(defaultGrouped.groups.every((g) => g.lastTimeMs <= preset.at)).toBe(true)
+      for (let i = 1; i < defaultGrouped.groups.length; i += 1) {
+        expect(defaultGrouped.groups[i - 1].lastTimeMs).toBeGreaterThanOrEqual(
+          defaultGrouped.groups[i].lastTimeMs,
+        )
+      }
+    }
+  })
+
+  it('groups identical messages per service and filters by service/errorCode', () => {
+    const synthetic = [
+      { at: '2026-12-01T13:02:00+05:30', service: 'payments' as const, level: 'error' as const, message: 'GATEWAY_TIMEOUT from gateway-b' },
+      { at: '2026-12-01T13:05:00+05:30', service: 'payments' as const, level: 'error' as const, message: 'GATEWAY_TIMEOUT from gateway-b' },
+      { at: '2026-12-01T13:10:00+05:30', service: 'checkout' as const, level: 'error' as const, message: 'GATEWAY_TIMEOUT from gateway-b' },
+      { at: '2026-12-01T13:25:00+05:30', service: 'payments' as const, level: 'error' as const, message: 'GATEWAY_TIMEOUT from gateway-b' }, // future relative to 13:20
+    ]
+    const replayNow = presetAt('failures')
+    const grouped = groupRelatedLogs({
+      logs: synthetic,
+      fromMs: DAY_START_MS,
+      toMs: replayNow,
+      replayNow,
+      service: 'payments',
+      errorCode: 'GATEWAY_TIMEOUT',
+    })
+    expect(grouped.totalMatches).toBe(2)
+    expect(grouped.groups).toHaveLength(1)
+    expect(grouped.groups[0].count).toBe(2)
+    expect(grouped.groups[0].lastTimeMs).toBe(Date.parse('2026-12-01T13:05:00+05:30'))
   })
 })

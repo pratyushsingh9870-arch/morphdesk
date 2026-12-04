@@ -12,6 +12,9 @@ import { VolumeChartPanel } from './VolumeChartPanel'
 import { AlertFeedPanel } from './AlertFeedPanel'
 import { DeployTimelinePanel } from './DeployTimelinePanel'
 import { IncidentTimelinePanel } from './IncidentTimelinePanel'
+import { CorrelationHintsPanel } from './CorrelationHintsPanel'
+import { RunbookChecklistPanel } from './RunbookChecklistPanel'
+import { RelatedLogsPanel } from './RelatedLogsPanel'
 
 // Real panels. Any component not listed here renders as a placeholder.
 export const PANEL_COMPONENTS: Partial<Record<string, ComponentType<PanelProps>>> = {
@@ -27,4 +30,7 @@ export const PANEL_COMPONENTS: Partial<Record<string, ComponentType<PanelProps>>
   'alert-feed': AlertFeedPanel,
   'deploy-timeline': DeployTimelinePanel,
   'incident-timeline': IncidentTimelinePanel,
+  'correlation-hints': CorrelationHintsPanel,
+  'runbook-checklist': RunbookChecklistPanel,
+  'related-logs': RelatedLogsPanel,
 }
