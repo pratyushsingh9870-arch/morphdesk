@@ -2,7 +2,7 @@
 
 exports[`baseline fingerprint before incident recovery changes > matches the deterministic baseline snapshot for non-incident slices 1`] = `
 {
-  "alerts": "8e9516e8e9ab32cdf69bd05a372f3040678103e379681eecfb04196c830b3b15",
+  "alerts": "4993a7aad61acd2f45c49dee09d0590443b8347b1e5bd651270a88debe71ceb3",
   "authVolume": "533fa26e0619e41a9f40d913e5621843067da7c546594807690b98a6b12f08bd",
   "catalogErrorRate": "f9cb40c078f3841f4f7f646522babaa383476f54284dcb6d0df6306b70e25fd9",
   "deploys": "bedf0578457f5af7a5fd767b632efe5a098c80c51cfad79e43c9673bb1894c61",

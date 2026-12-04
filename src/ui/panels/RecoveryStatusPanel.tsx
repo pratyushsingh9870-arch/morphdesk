@@ -66,7 +66,7 @@ function buildRecoverySummary(
       overallState: agg.state,
       normalSinceMs: agg.normalSinceMs,
       stableMinutes: Math.round(agg.stableMinutes),
-      headline: `Yes. ${service} is back to its usual level.`,
+      headline: `Yes: ${service} is back to its usual level.`,
       statusBadge:
         agg.normalSinceMs !== null ? `Normal since ${formatIstTime(agg.normalSinceMs)}.` : null,
     }
@@ -80,7 +80,7 @@ function buildRecoverySummary(
       overallState: agg.state,
       normalSinceMs: agg.normalSinceMs,
       stableMinutes,
-      headline: `Looking good. ${service} has been back to its usual level since ${sinceLabel}.`,
+      headline: `Looking good: ${service} has been back to its usual level since ${sinceLabel}.`,
       statusBadge: `Confirming: ${stableMinutes} of 15 minutes stable.`,
     }
   }
@@ -93,7 +93,7 @@ function buildRecoverySummary(
     overallState: agg.state,
     normalSinceMs: agg.normalSinceMs,
     stableMinutes: Math.round(agg.stableMinutes),
-    headline: `Not yet. ${service} ${worst.noun} is still ${worst.verdict.ratio.toFixed(1)}× usual.`,
+    headline: `Not yet: ${service} ${worst.noun} is still ${worst.verdict.ratio.toFixed(1)}× usual.`,
     statusBadge: null,
   }
 }
