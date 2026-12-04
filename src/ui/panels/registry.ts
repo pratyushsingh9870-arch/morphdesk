@@ -4,6 +4,11 @@ import { IncidentSummaryPanel } from './IncidentSummaryPanel'
 import { FailedTxnTablePanel } from './FailedTxnTablePanel'
 import { FailureBreakdownPanel } from './FailureBreakdownPanel'
 import { LatencyChartPanel } from './LatencyChartPanel'
+import { ErrorRateChartPanel } from './ErrorRateChartPanel'
+import { RecoveryStatusPanel } from './RecoveryStatusPanel'
+import { RecoveryComparisonPanel } from './RecoveryComparisonPanel'
+import { ServiceHealthGridPanel } from './ServiceHealthGridPanel'
+import { VolumeChartPanel } from './VolumeChartPanel'
 
 // Real panels. Any component not listed here renders as a placeholder.
 export const PANEL_COMPONENTS: Partial<Record<string, ComponentType<PanelProps>>> = {
@@ -11,4 +16,9 @@ export const PANEL_COMPONENTS: Partial<Record<string, ComponentType<PanelProps>>
   'failed-txn-table': FailedTxnTablePanel,
   'failure-breakdown': FailureBreakdownPanel,
   'latency-chart': LatencyChartPanel,
+  'error-rate-chart': ErrorRateChartPanel,
+  'recovery-status': RecoveryStatusPanel,
+  'recovery-comparison': RecoveryComparisonPanel,
+  'service-health-grid': ServiceHealthGridPanel,
+  'volume-chart': VolumeChartPanel,
 }

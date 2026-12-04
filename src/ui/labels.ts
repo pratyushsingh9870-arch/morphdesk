@@ -29,8 +29,12 @@ export const REASON_LABELS: Record<ExclusionReason, string> = {
   pinnedNoRoom: 'pinned, but no room on this screen',
 }
 
-export const PRESET_DESCRIPTIONS: Record<'failures' | 'recovery' | 'latency' | 'end', string> = {
+export const PRESET_DESCRIPTIONS: Record<
+  'failures' | 'confirming' | 'recovery' | 'latency' | 'end',
+  string
+> = {
   failures: 'Payment failures',
+  confirming: 'Recovery confirming',
   recovery: 'After the rollback',
   latency: 'Search latency',
   end: 'End of day',

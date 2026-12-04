@@ -19,7 +19,7 @@ export function ReplayControl({ replayNow, variant, onSelect }: ReplayControlPro
       <div
         role="group"
         aria-labelledby="replay-time-label"
-        className="flex gap-1.5 overflow-x-auto pb-0.5 sm:grid sm:grid-cols-2 sm:overflow-visible sm:pb-0 md:grid-cols-4"
+        className="flex gap-1.5 overflow-x-auto pb-0.5 sm:grid sm:grid-cols-3 sm:overflow-visible sm:pb-0 md:grid-cols-5"
       >
         {REPLAY_PRESETS.map((preset) => {
           const active = preset.at === replayNow

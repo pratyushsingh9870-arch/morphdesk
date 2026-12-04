@@ -7,7 +7,8 @@ export const ist = (hhmm: string): number => Date.parse(`2026-12-01T${hhmm}:00+0
 
 export const REPLAY_PRESETS = [
   { id: 'failures', label: '13:20 · payment failures', at: ist('13:20') },
-  { id: 'recovery', label: '14:15 · after rollback', at: ist('14:15') },
+  { id: 'confirming', label: '14:15 · recovery confirming', at: ist('14:15') },
+  { id: 'recovery', label: '14:30 · after rollback', at: ist('14:30') },
   { id: 'latency', label: '16:00 · search latency', at: ist('16:00') },
   { id: 'end', label: '18:00 · end of day', at: ist('18:00') },
 ] as const

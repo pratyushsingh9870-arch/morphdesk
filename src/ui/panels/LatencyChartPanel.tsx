@@ -12,11 +12,12 @@ import {
 import type { MetricPoint, ServiceName } from '../../types'
 import { dataService } from '../../data/dataService'
 import { SERVICES } from '../../data/seed'
-import { formatIstTime, formatMs, median } from './format'
+import { formatIstTime, formatMs } from './format'
+import { isServiceName, serviceUsual, slidingBaseline } from './metrics'
 import type { PanelProps } from './types'
 import { useAsync } from './useAsync'
 
-const SERVICE_SET: ReadonlySet<string> = new Set(SERVICES)
+export { isServiceName }
 
 export interface LatencyPointItem {
   timeMs: number
@@ -31,10 +32,6 @@ export interface LatencySeriesSummary {
   latest: number
   ratio: number
   headline: string
-}
-
-export function isServiceName(value: string | undefined): value is ServiceName {
-  return value !== undefined && SERVICE_SET.has(value)
 }
 
 export function filterPointsInRange(
@@ -57,6 +54,7 @@ export function summarizeLatencySeries(
   rawPoints: readonly MetricPoint[],
   fromMs: number,
   toMs: number,
+  usualOverride?: number,
 ): LatencySeriesSummary {
   const points = filterPointsInRange(rawPoints, fromMs, toMs)
 
@@ -72,7 +70,7 @@ export function summarizeLatencySeries(
   }
 
   const values = points.map((p) => p.value)
-  const usual = median(values)
+  const usual = usualOverride ?? slidingBaseline(rawPoints, toMs)
   const latest = values[values.length - 1]
   const ratio = usual > 0 ? latest / usual : 1
   const headline = `${service} p95 is ${ratio.toFixed(1)}× its usual level (${formatMs(latest)} vs ${formatMs(usual)})`
@@ -122,17 +120,33 @@ export function LatencyChartPanel({
   const toMs = Date.parse(timeRange.to)
 
   const { data, loading, error } = useAsync(async () => {
+    let chosen: ServiceName
+    let latPoints: MetricPoint[]
+
     if (requestedService) {
-      const points = await dataService.getMetric(requestedService, 'latencyP95')
-      return summarizeLatencySeries(requestedService, points, fromMs, toMs)
+      chosen = requestedService
+      latPoints = await dataService.getMetric(requestedService, 'latencyP95')
+    } else {
+      const entries = await Promise.all(
+        SERVICES.map(
+          async (service) =>
+            [service, await dataService.getMetric(service, 'latencyP95')] as const,
+        ),
+      )
+      const seriesByService = Object.fromEntries(entries) as Record<ServiceName, MetricPoint[]>
+      chosen = pickLatencyService(seriesByService, fromMs, toMs)
+      latPoints = seriesByService[chosen]
     }
 
-    const entries = await Promise.all(
-      SERVICES.map(async (service) => [service, await dataService.getMetric(service, 'latencyP95')] as const),
+    const [errPoints, volPoints] = await Promise.all([
+      dataService.getMetric(chosen, 'errorRate'),
+      dataService.getMetric(chosen, 'volume'),
+    ])
+    const { usual } = serviceUsual(
+      { errorRate: errPoints, latencyP95: latPoints, volume: volPoints },
+      toMs,
     )
-    const seriesByService = Object.fromEntries(entries) as Record<ServiceName, MetricPoint[]>
-    const chosen = pickLatencyService(seriesByService, fromMs, toMs)
-    return summarizeLatencySeries(chosen, seriesByService[chosen], fromMs, toMs)
+    return summarizeLatencySeries(chosen, latPoints, fromMs, toMs, usual.latencyP95)
   }, [requestedService ?? '', fromMs, toMs])
 
   const textSize =
@@ -207,12 +221,6 @@ export function LatencyChartPanel({
               y={data.usual}
               stroke="#56656F"
               strokeDasharray="4 4"
-              label={{
-                value: `Usual ${formatMs(data.usual)}`,
-                position: 'insideTopRight',
-                fill: '#56656F',
-                fontSize: 12,
-              }}
             />
             <ReferenceLine
               x={toMs}
@@ -237,6 +245,10 @@ export function LatencyChartPanel({
           </LineChart>
         </ResponsiveContainer>
       </div>
+
+      <p className="text-[0.8125rem] tabular-nums text-muted">
+        Dashed line: usual level ({formatMs(data.usual)})
+      </p>
     </div>
   )
 }
