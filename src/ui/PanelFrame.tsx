@@ -1,5 +1,6 @@
 import { EyeOff, Pin } from 'lucide-react'
 import type { LayoutSpec, PlacedItem, StructuredIntent, Urgency } from '../types'
+import { useAppStore } from '../app/store'
 import { MANIFEST_BY_ID } from '../registry/manifests'
 import { PANEL_COMPONENTS } from './panels/registry'
 import { PlaceholderPanel } from './PlaceholderPanel'
@@ -32,6 +33,7 @@ export function PanelFrame({
   onTogglePin,
   onToggleHide,
 }: PanelFrameProps) {
+  const view = useAppStore((s) => s.view)
   const manifest = MANIFEST_BY_ID.get(item.id)
   const title = manifest?.title ?? item.id
   const isAnchor = item.reasons.some((r) => r.term === 'anchor')
@@ -65,9 +67,11 @@ export function PanelFrame({
 
   const topRight = (
     <div className="flex w-full shrink-0 items-center justify-between gap-2 @min-[480px]:w-auto @min-[480px]:justify-end">
-      <span className="text-[0.8125rem] tabular-nums text-muted">
-        Score {item.score.toFixed(2)}
-      </span>
+      {view !== 'static' && (
+        <span className="text-[0.8125rem] tabular-nums text-muted">
+          Score {item.score.toFixed(2)}
+        </span>
+      )}
       <div className="flex items-center gap-1">
         <button
           type="button"
