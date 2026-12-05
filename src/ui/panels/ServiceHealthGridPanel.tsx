@@ -56,11 +56,13 @@ function StatusIcon({ status }: { status: HealthStatus }) {
 export function ServiceHealthGridPanel({
   density,
   variant,
+  replayNow,
   timeRange,
 }: PanelProps) {
   const [containerRef, containerWidth] = useContainerWidth()
   const narrow = isNarrowPanel(containerWidth)
-  const toMs = Date.parse(timeRange.to)
+  const parsedTo = Date.parse(timeRange.to)
+  const toMs = Number.isFinite(parsedTo) ? Math.min(parsedTo, replayNow) : replayNow
 
   const { data, loading, error } = useAsync<ServiceHealthData>(async () => {
     const entries = await Promise.all(

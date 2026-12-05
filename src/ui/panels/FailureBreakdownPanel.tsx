@@ -9,6 +9,7 @@ import {
   YAxis,
 } from 'recharts'
 import type { Transaction } from '../../types'
+import { toIstIso } from '../../app/clock'
 import { dataService } from '../../data/dataService'
 import { formatIstTime, formatPercent } from './format'
 import type { PanelProps } from './types'
@@ -104,14 +105,21 @@ export function groupFailures(
   }
 }
 
-export function FailureBreakdownPanel({ density, variant, timeRange }: PanelProps) {
+export function FailureBreakdownPanel({
+  density,
+  variant,
+  replayNow,
+  timeRange,
+}: PanelProps) {
   const [containerRef, containerWidth] = useContainerWidth()
   const narrow = isNarrowPanel(containerWidth)
+  const parsedTo = Date.parse(timeRange.to)
+  const effectiveToIso = toIstIso(Number.isFinite(parsedTo) ? Math.min(parsedTo, replayNow) : replayNow)
 
   const { data, loading, error } = useAsync(async () => {
-    const txns = await dataService.getTransactions(timeRange.from, timeRange.to)
-    return groupFailures(txns, { from: timeRange.from, to: timeRange.to, density })
-  }, [timeRange.from, timeRange.to, density])
+    const txns = await dataService.getTransactions(timeRange.from, effectiveToIso)
+    return groupFailures(txns, { from: timeRange.from, to: effectiveToIso, density })
+  }, [timeRange.from, effectiveToIso, density])
 
   const textSize =
     variant === 'comfortable'

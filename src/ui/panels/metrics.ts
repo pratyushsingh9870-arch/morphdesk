@@ -1,6 +1,7 @@
-import type { MetricPoint, ServiceName } from '../../types'
+import type { MetricPoint, ServiceName, StructuredIntent } from '../../types'
+import { dataService } from '../../data/dataService'
 import { SERVICES } from '../../data/seed'
-import { median } from './format'
+import { formatIstTime, median } from './format'
 
 const HOUR_MS = 60 * 60 * 1000
 const MINUTE_MS = 60 * 1000
@@ -461,4 +462,192 @@ export function resolveService(
 ): ServiceName {
   if (isServiceName(intentService)) return intentService
   return pickServiceByRatio(seriesByService, toMs)
+}
+
+function peakRatioSince(
+  points: readonly MetricPoint[],
+  fromMs: number,
+  toMs: number,
+  baseline: number,
+): number {
+  if (baseline <= 0) return 1
+  const samples = pointsInRange(points, fromMs, toMs)
+  let peak = 1
+  for (const s of samples) {
+    const ratio = s.value / baseline
+    if (ratio > peak) peak = ratio
+  }
+  return peak
+}
+
+/**
+ * Pure service resolver used by single-service panels when no service is named:
+ * 1) intentService if valid;
+ * 2) service with the most recent incident anchor (error rate or p95 above usual) <= replayNow
+ *    (ties broken by highest peak ratio during the incident, then alphabetical);
+ * 3) service with the highest current ratio to usual <= replayNow.
+ */
+export function selectDefaultService(
+  intentService: string | undefined,
+  metricsByService: Partial<
+    Record<ServiceName, Pick<ServiceMetricSeries, 'errorRate' | 'latencyP95'>>
+  >,
+  replayNow: number,
+): ServiceName {
+  if (isServiceName(intentService)) return intentService
+
+  let bestAnchorService: ServiceName | null = null
+  let bestAnchorMs = Number.NEGATIVE_INFINITY
+  let bestAnchorPeakRatio = Number.NEGATIVE_INFINITY
+
+  for (const service of ALPHABETICAL_SERVICES) {
+    const series = metricsByService[service]
+    if (!series) continue
+    const anchor = serviceIncidentAnchor(series.errorRate, series.latencyP95, replayNow)
+    if (anchor === null) continue
+
+    const errBase = baselineMedian(series.errorRate, replayNow, { anchorStartMs: anchor })
+    const latBase = baselineMedian(series.latencyP95, replayNow, { anchorStartMs: anchor })
+    const peakRatio = Math.max(
+      peakRatioSince(series.errorRate, anchor, replayNow, errBase),
+      peakRatioSince(series.latencyP95, anchor, replayNow, latBase),
+    )
+
+    if (
+      anchor > bestAnchorMs ||
+      (anchor === bestAnchorMs && peakRatio > bestAnchorPeakRatio)
+    ) {
+      bestAnchorMs = anchor
+      bestAnchorPeakRatio = peakRatio
+      bestAnchorService = service
+    }
+  }
+
+  if (bestAnchorService !== null) return bestAnchorService
+
+  let bestRatioService: ServiceName = ALPHABETICAL_SERVICES[0]
+  let bestCurrentRatio = Number.NEGATIVE_INFINITY
+
+  for (const service of ALPHABETICAL_SERVICES) {
+    const series = metricsByService[service]
+    if (!series) continue
+    const hasErr = latestAtOrBefore(series.errorRate, replayNow) !== null
+    const hasLat = latestAtOrBefore(series.latencyP95, replayNow) !== null
+    if (!hasErr && !hasLat) continue
+
+    const errRatio = hasErr ? ratioToBaseline(series.errorRate, replayNow) : 1
+    const latRatio = hasLat ? ratioToBaseline(series.latencyP95, replayNow) : 1
+    const ratio = Math.max(errRatio, latRatio)
+
+    if (ratio > bestCurrentRatio) {
+      bestCurrentRatio = ratio
+      bestRatioService = service
+    }
+  }
+
+  return bestRatioService
+}
+
+/**
+ * Shared service picker for single-service panels via dataService.
+ */
+export async function defaultService(
+  intent: Pick<StructuredIntent, 'entities'>,
+  replayNow: number,
+): Promise<ServiceName> {
+  if (isServiceName(intent.entities.service)) return intent.entities.service
+
+  const entries = await Promise.all(
+    SERVICES.map(async (service) => {
+      const [errorRate, latencyP95] = await Promise.all([
+        dataService.getMetric(service, 'errorRate'),
+        dataService.getMetric(service, 'latencyP95'),
+      ])
+      return [service, { errorRate, latencyP95 }] as const
+    }),
+  )
+  const byService: Partial<
+    Record<ServiceName, Pick<ServiceMetricSeries, 'errorRate' | 'latencyP95'>>
+  > = {}
+  for (const [service, series] of entries) {
+    byService[service] = series
+  }
+  return selectDefaultService(intent.entities.service, byService, replayNow)
+}
+
+export interface ShapedRecoveryStatus {
+  hasIncident: boolean
+  overallState: RecoveryState
+  normalSinceMs: number | null
+  stableMinutes: number
+  headline: string
+  statusBadge: string | null
+}
+
+/**
+ * Produces recovery headline & badge up to toMs.
+ * When no incident was detected up to toMs (anchorStartMs === null), never emits "since <time>".
+ */
+export function shapeRecoveryHeadline(
+  service: ServiceName,
+  anchorStartMs: number | null,
+  deciding: readonly { noun: string; verdict: RecoveryVerdict }[],
+  toMs: number,
+): ShapedRecoveryStatus {
+  if (anchorStartMs === null) {
+    return {
+      hasIncident: false,
+      overallState: 'recovered',
+      normalSinceMs: null,
+      stableMinutes: 0,
+      headline: `No incident detected for ${service} up to ${formatIstTime(toMs)}`,
+      statusBadge: null,
+    }
+  }
+
+  const agg = aggregateRecovery(
+    deciding.map((d) => d.verdict),
+    toMs,
+  )
+
+  if (agg.state === 'recovered') {
+    const validSince =
+      agg.normalSinceMs !== null && agg.normalSinceMs <= toMs ? agg.normalSinceMs : null
+    return {
+      hasIncident: true,
+      overallState: agg.state,
+      normalSinceMs: validSince,
+      stableMinutes: Math.round(agg.stableMinutes),
+      headline: `Yes: ${service} is back to its usual level.`,
+      statusBadge: validSince !== null ? `Normal since ${formatIstTime(validSince)}.` : null,
+    }
+  }
+
+  if (agg.state === 'confirming') {
+    const stableMinutes = Math.round(agg.stableMinutes)
+    const validSince =
+      agg.normalSinceMs !== null && agg.normalSinceMs <= toMs ? agg.normalSinceMs : null
+    const sinceLabel = validSince !== null ? formatIstTime(validSince) : '--:--'
+    return {
+      hasIncident: true,
+      overallState: agg.state,
+      normalSinceMs: validSince,
+      stableMinutes,
+      headline: `Looking good: ${service} has been back to its usual level since ${sinceLabel}.`,
+      statusBadge: `Confirming: ${stableMinutes} of 15 minutes stable.`,
+    }
+  }
+
+  const failing = deciding.filter((r) => r.verdict.state === 'not_recovered')
+  const worst = (failing.length > 0 ? [...failing] : [...deciding]).sort(
+    (a, b) => b.verdict.ratio - a.verdict.ratio,
+  )[0]
+  return {
+    hasIncident: true,
+    overallState: agg.state,
+    normalSinceMs: null,
+    stableMinutes: Math.round(agg.stableMinutes),
+    headline: `Not yet: ${service} ${worst.noun} is still ${worst.verdict.ratio.toFixed(1)}× usual.`,
+    statusBadge: null,
+  }
 }

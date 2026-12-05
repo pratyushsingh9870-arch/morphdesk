@@ -1,12 +1,15 @@
 import { describe, expect, it } from 'vitest'
-import type { MetricPoint, ServiceName } from '../../types'
+import type { MetricPoint, ServiceName, StructuredIntent } from '../../types'
+import { REPLAY_PRESETS, toIstIso } from '../../app/clock'
 import { dataService } from '../../data/dataService'
 import { SERVICES } from '../../data/seed'
-import { median } from './format'
+import { rulesDetector } from '../../intent/rulesDetector'
+import { formatIstTime, median } from './format'
 import {
   aggregateRecovery,
   baselineMedian,
   computeRecoveryComparison,
+  defaultService,
   detectIncidentWindow,
   healthStatus,
   latestAtOrBefore,
@@ -17,8 +20,10 @@ import {
   ratioToBaseline,
   recoveryVerdict,
   resolveService,
+  selectDefaultService,
   serviceIncidentAnchor,
   serviceUsual,
+  shapeRecoveryHeadline,
   slidingBaseline,
   type RecoveryVerdict,
 } from './metrics'
@@ -676,5 +681,177 @@ describe('metrics against real seeded dataService', () => {
     )
     const latencyByService = Object.fromEntries(entries) as Record<ServiceName, MetricPoint[]>
     expect(resolveService(undefined, latencyByService, istMs('16:00'))).toBe('search')
+  })
+})
+
+describe('defaultService & replayNow bounds (Bug fix regression)', () => {
+  const unnamedIntent = (raw = 'Rollback verification', replayNow = istMs('14:30')): StructuredIntent =>
+    rulesDetector.detect(raw, { replayNow, defaultUrgency: 4 })
+
+  it('at 14:30 with no service named ("Rollback verification"), defaultService picks payments and verdict matches named payments recovery since 14:10', async () => {
+    const t1430 = istMs('14:30')
+    const rollbackIntent = unnamedIntent('Rollback verification', t1430)
+    expect(rollbackIntent.entities.service).toBeUndefined()
+
+    const namedIntent = rulesDetector.detect('Did the rollback fix payments?', {
+      replayNow: t1430,
+      defaultUrgency: 4,
+    })
+    expect(namedIntent.entities.service).toBe('payments')
+
+    const pickedUnnamed = await defaultService(rollbackIntent, t1430)
+    const pickedNamed = await defaultService(namedIntent, t1430)
+    expect(pickedUnnamed).toBe('payments')
+    expect(pickedNamed).toBe('payments')
+
+    const [errPoints, latPoints, volPoints] = await Promise.all([
+      dataService.getMetric('payments', 'errorRate'),
+      dataService.getMetric('payments', 'latencyP95'),
+      dataService.getMetric('payments', 'volume'),
+    ])
+    const { anchorStartMs } = serviceUsual(
+      { errorRate: errPoints, latencyP95: latPoints, volume: volPoints },
+      t1430,
+    )
+    expect(anchorStartMs).not.toBeNull()
+    const errVerdict = recoveryVerdict(errPoints, t1430, { anchorStartMs })
+    const latVerdict = recoveryVerdict(latPoints, t1430, { anchorStartMs })
+
+    const shaped = shapeRecoveryHeadline(
+      pickedUnnamed,
+      anchorStartMs,
+      [
+        { noun: 'error rate', verdict: errVerdict },
+        { noun: 'p95 latency', verdict: latVerdict },
+      ],
+      t1430,
+    )
+    expect(shaped.hasIncident).toBe(true)
+    expect(shaped.overallState).toBe('recovered')
+    expect(shaped.normalSinceMs).toBe(istMs('14:10'))
+    expect(shaped.headline).toBe('Yes: payments is back to its usual level.')
+    expect(shaped.statusBadge).toBe('Normal since 14:10.')
+  })
+
+  it('shows "No incident detected for <service> up to HH:MM" when a service has no incident up to replayNow', async () => {
+    const t1430 = istMs('14:30')
+    for (const service of ['search', 'catalog', 'auth'] as const) {
+      const [errPoints, latPoints, volPoints] = await Promise.all([
+        dataService.getMetric(service, 'errorRate'),
+        dataService.getMetric(service, 'latencyP95'),
+        dataService.getMetric(service, 'volume'),
+      ])
+      const { anchorStartMs } = serviceUsual(
+        { errorRate: errPoints, latencyP95: latPoints, volume: volPoints },
+        t1430,
+      )
+      expect(anchorStartMs).toBeNull()
+
+      const shaped = shapeRecoveryHeadline(
+        service,
+        anchorStartMs,
+        [
+          { noun: 'error rate', verdict: recoveryVerdict(errPoints, t1430, { anchorStartMs }) },
+          { noun: 'p95 latency', verdict: recoveryVerdict(latPoints, t1430, { anchorStartMs }) },
+        ],
+        t1430,
+      )
+      expect(shaped.hasIncident).toBe(false)
+      expect(shaped.normalSinceMs).toBeNull()
+      expect(shaped.statusBadge).toBeNull()
+      expect(shaped.headline).toBe(`No incident detected for ${service} up to 14:30`)
+      expect(shaped.headline).not.toContain('since')
+    }
+  })
+
+  it('falls back to highest current ratio when no service has an incident anchor <= replayNow', () => {
+    const t1200 = istMs('12:00')
+    const flat = seriesStep('06:00', 73, 5, () => 100)
+    const elevated = [...seriesStep('06:00', 72, 5, () => 100), { at: ist('12:00'), value: 180 }]
+    const picked = selectDefaultService(
+      undefined,
+      {
+        auth: { errorRate: flat, latencyP95: flat },
+        catalog: { errorRate: flat, latencyP95: elevated },
+        payments: { errorRate: flat, latencyP95: flat },
+      },
+      t1200,
+    )
+    expect(picked).toBe('catalog')
+  })
+
+  it('never leaks displayed timestamps > replayNow across all 5 presets with and without a named service', async () => {
+    for (const preset of REPLAY_PRESETS) {
+      const candidates: Array<string | undefined> = [undefined, ...SERVICES]
+      const presetHhmm = formatIstTime(preset.at)
+
+      for (const named of candidates) {
+        const intent: StructuredIntent = {
+          ...unnamedIntent(named ? `check ${named}` : 'Rollback verification', preset.at),
+          entities: named ? { service: named as ServiceName } : {},
+          timeRange: { from: '2026-12-01T00:00:00+05:30', to: toIstIso(preset.at) },
+        }
+
+        const service = await defaultService(intent, preset.at)
+        const [errPoints, latPoints, volPoints] = await Promise.all([
+          dataService.getMetric(service, 'errorRate'),
+          dataService.getMetric(service, 'latencyP95'),
+          dataService.getMetric(service, 'volume'),
+        ])
+
+        const { anchorStartMs } = serviceUsual(
+          { errorRate: errPoints, latencyP95: latPoints, volume: volPoints },
+          preset.at,
+        )
+        if (anchorStartMs !== null) {
+          expect(anchorStartMs).toBeLessThanOrEqual(preset.at)
+        }
+
+        const errVerdict = recoveryVerdict(errPoints, preset.at, { anchorStartMs })
+        const latVerdict = recoveryVerdict(latPoints, preset.at, { anchorStartMs })
+        const shaped = shapeRecoveryHeadline(
+          service,
+          anchorStartMs,
+          [
+            { noun: 'error rate', verdict: errVerdict },
+            { noun: 'p95 latency', verdict: latVerdict },
+          ],
+          preset.at,
+        )
+        if (!shaped.hasIncident) {
+          expect(shaped.normalSinceMs).toBeNull()
+          expect(shaped.statusBadge).toBeNull()
+          expect(shaped.headline).toBe(`No incident detected for ${service} up to ${presetHhmm}`)
+        } else if (shaped.normalSinceMs !== null) {
+          expect(shaped.normalSinceMs).toBeLessThanOrEqual(preset.at)
+          expect(shaped.normalSinceMs).toBeGreaterThanOrEqual(
+            Date.parse('2026-12-01T00:00:00+05:30'),
+          )
+        } else {
+          expect(shaped.overallState).toBe('not_recovered')
+        }
+        if (preset.at < istMs('18:00')) {
+          expect(shaped.headline).not.toContain('18:00')
+          expect(shaped.statusBadge ?? '').not.toContain('18:00')
+        }
+
+        const errComp = computeRecoveryComparison(errPoints, istMs('00:00'), preset.at, {
+          anchorStartMs,
+        })
+        if (errComp) {
+          expect(errComp.startMs).toBeLessThanOrEqual(preset.at)
+          expect(errComp.endMs).toBeLessThanOrEqual(preset.at)
+        }
+
+        const errSamples = pointsInRange(errPoints, istMs('00:00'), preset.at)
+        const latSamples = pointsInRange(latPoints, istMs('00:00'), preset.at)
+        const volSamples = pointsInRange(volPoints, istMs('00:00'), preset.at)
+        for (const list of [errSamples, latSamples, volSamples]) {
+          if (list.length > 0) {
+            expect(list[list.length - 1].timeMs).toBeLessThanOrEqual(preset.at)
+          }
+        }
+      }
+    }
   })
 })

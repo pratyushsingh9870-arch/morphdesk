@@ -1,16 +1,15 @@
 import { AlertTriangle, CheckCircle, Clock, Info } from 'lucide-react'
-import type { MetricPoint, ServiceName } from '../../types'
+import type { ServiceName } from '../../types'
 import { dataService } from '../../data/dataService'
-import { SERVICES } from '../../data/seed'
 import { formatIstTime, formatMs, formatPercent } from './format'
 import {
-  aggregateRecovery,
+  defaultService,
   formatVolume,
   isServiceName,
   latestAtOrBefore,
   recoveryVerdict,
-  resolveService,
   serviceUsual,
+  shapeRecoveryHeadline,
   type RecoveryState,
   type RecoveryVerdict,
 } from './metrics'
@@ -36,6 +35,7 @@ interface VolumeContextRow {
 interface RecoveryStatusData {
   service: ServiceName
   hasData: boolean
+  hasIncident: boolean
   overallState: RecoveryState
   normalSinceMs: number | null
   stableMinutes: number
@@ -45,63 +45,11 @@ interface RecoveryStatusData {
   volumeContext: VolumeContextRow | null
 }
 
-function buildRecoverySummary(
-  service: ServiceName,
-  decidingRows: readonly DecidingMetricRow[],
-  toMs: number,
-): {
-  overallState: RecoveryState
-  normalSinceMs: number | null
-  stableMinutes: number
-  headline: string
-  statusBadge: string | null
-} {
-  const agg = aggregateRecovery(
-    decidingRows.map((r) => r.verdict),
-    toMs,
-  )
-
-  if (agg.state === 'recovered') {
-    return {
-      overallState: agg.state,
-      normalSinceMs: agg.normalSinceMs,
-      stableMinutes: Math.round(agg.stableMinutes),
-      headline: `Yes: ${service} is back to its usual level.`,
-      statusBadge:
-        agg.normalSinceMs !== null ? `Normal since ${formatIstTime(agg.normalSinceMs)}.` : null,
-    }
-  }
-
-  if (agg.state === 'confirming') {
-    const stableMinutes = Math.round(agg.stableMinutes)
-    const sinceLabel =
-      agg.normalSinceMs !== null ? formatIstTime(agg.normalSinceMs) : '--:--'
-    return {
-      overallState: agg.state,
-      normalSinceMs: agg.normalSinceMs,
-      stableMinutes,
-      headline: `Looking good: ${service} has been back to its usual level since ${sinceLabel}.`,
-      statusBadge: `Confirming: ${stableMinutes} of 15 minutes stable.`,
-    }
-  }
-
-  const failing = decidingRows.filter((r) => r.verdict.state === 'not_recovered')
-  const worst = (failing.length > 0 ? [...failing] : [...decidingRows]).sort(
-    (a, b) => b.verdict.ratio - a.verdict.ratio,
-  )[0]
-  return {
-    overallState: agg.state,
-    normalSinceMs: agg.normalSinceMs,
-    stableMinutes: Math.round(agg.stableMinutes),
-    headline: `Not yet: ${service} ${worst.noun} is still ${worst.verdict.ratio.toFixed(1)}× usual.`,
-    statusBadge: null,
-  }
-}
-
 export function RecoveryStatusPanel({
   density,
   variant,
   intent,
+  replayNow,
   timeRange,
 }: PanelProps) {
   const [containerRef, containerWidth] = useContainerWidth()
@@ -110,43 +58,31 @@ export function RecoveryStatusPanel({
   const requestedService = isServiceName(intent.entities.service)
     ? intent.entities.service
     : undefined
-  const toMs = Date.parse(timeRange.to)
+  const parsedTo = Date.parse(timeRange.to)
+  const effectiveToMs = Number.isFinite(parsedTo) ? Math.min(parsedTo, replayNow) : replayNow
 
   const { data, loading, error } = useAsync<RecoveryStatusData>(async () => {
-    let errorSeriesByService: Partial<Record<ServiceName, MetricPoint[]>>
-    if (requestedService) {
-      const pts = await dataService.getMetric(requestedService, 'errorRate')
-      errorSeriesByService = { [requestedService]: pts }
-    } else {
-      const entries = await Promise.all(
-        SERVICES.map(
-          async (service) =>
-            [service, await dataService.getMetric(service, 'errorRate')] as const,
-        ),
-      )
-      errorSeriesByService = Object.fromEntries(entries) as Record<ServiceName, MetricPoint[]>
-    }
-
-    const service = resolveService(requestedService, errorSeriesByService, toMs)
-    const errPoints = errorSeriesByService[service] ?? []
-    const [latPoints, volPoints] = await Promise.all([
+    const service = await defaultService(intent, effectiveToMs)
+    const [errPoints, latPoints, volPoints] = await Promise.all([
+      dataService.getMetric(service, 'errorRate'),
       dataService.getMetric(service, 'latencyP95'),
       dataService.getMetric(service, 'volume'),
     ])
 
     const hasData =
-      latestAtOrBefore(errPoints, toMs) !== null ||
-      latestAtOrBefore(latPoints, toMs) !== null ||
-      latestAtOrBefore(volPoints, toMs) !== null
+      latestAtOrBefore(errPoints, effectiveToMs) !== null ||
+      latestAtOrBefore(latPoints, effectiveToMs) !== null ||
+      latestAtOrBefore(volPoints, effectiveToMs) !== null
 
     if (!hasData) {
       return {
         service,
         hasData: false,
+        hasIncident: false,
         overallState: 'not_recovered',
         normalSinceMs: null,
         stableMinutes: 0,
-        headline: `No metrics for ${service} up to ${formatIstTime(toMs)}`,
+        headline: `No metrics for ${service} up to ${formatIstTime(effectiveToMs)}`,
         statusBadge: null,
         decidingRows: [],
         volumeContext: null,
@@ -155,10 +91,10 @@ export function RecoveryStatusPanel({
 
     const { anchorStartMs, usual } = serviceUsual(
       { errorRate: errPoints, latencyP95: latPoints, volume: volPoints },
-      toMs,
+      effectiveToMs,
     )
-    const errVerdict = recoveryVerdict(errPoints, toMs, { anchorStartMs })
-    const latVerdict = recoveryVerdict(latPoints, toMs, { anchorStartMs })
+    const errVerdict = recoveryVerdict(errPoints, effectiveToMs, { anchorStartMs })
+    const latVerdict = recoveryVerdict(latPoints, effectiveToMs, { anchorStartMs })
 
     const decidingRows: DecidingMetricRow[] = [
       {
@@ -179,7 +115,7 @@ export function RecoveryStatusPanel({
       },
     ]
 
-    const volLatestSample = latestAtOrBefore(volPoints, toMs)
+    const volLatestSample = latestAtOrBefore(volPoints, effectiveToMs)
     const volBaseline = usual.volume
     const volLatest = volLatestSample?.value ?? 0
     const volRatio = volBaseline > 0 ? volLatest / volBaseline : 1
@@ -191,7 +127,7 @@ export function RecoveryStatusPanel({
         }
       : null
 
-    const summary = buildRecoverySummary(service, decidingRows, toMs)
+    const summary = shapeRecoveryHeadline(service, anchorStartMs, decidingRows, effectiveToMs)
     return {
       service,
       hasData: true,
@@ -199,7 +135,7 @@ export function RecoveryStatusPanel({
       decidingRows,
       volumeContext,
     }
-  }, [requestedService ?? '', toMs])
+  }, [requestedService ?? '', effectiveToMs])
 
   const textSize =
     variant === 'comfortable'
@@ -231,7 +167,9 @@ export function RecoveryStatusPanel({
       <div className="flex flex-col gap-3">
         <div className="flex flex-col gap-1">
           <div className="flex items-center gap-2">
-            {data.overallState === 'recovered' ? (
+            {!data.hasIncident ? (
+              <Info className="h-5 w-5 shrink-0 text-muted" aria-hidden="true" />
+            ) : data.overallState === 'recovered' ? (
               <CheckCircle className="h-5 w-5 shrink-0 text-morph" aria-hidden="true" />
             ) : data.overallState === 'confirming' ? (
               <Clock className="h-5 w-5 shrink-0 text-sev-3" aria-hidden="true" />

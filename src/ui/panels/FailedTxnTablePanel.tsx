@@ -1,5 +1,6 @@
 /* eslint-disable react-refresh/only-export-components -- exports pure shapeFailedTransactions helper for Node unit tests */
 import type { Transaction } from '../../types'
+import { toIstIso } from '../../app/clock'
 import { dataService } from '../../data/dataService'
 import { formatAmount, formatIstTime, formatPercent } from './format'
 import type { PanelProps } from './types'
@@ -67,20 +68,28 @@ export function shapeFailedTransactions(
   }
 }
 
-export function FailedTxnTablePanel({ density, variant, intent, timeRange }: PanelProps) {
+export function FailedTxnTablePanel({
+  density,
+  variant,
+  intent,
+  replayNow,
+  timeRange,
+}: PanelProps) {
   const [containerRef, containerWidth] = useContainerWidth()
   const narrow = isNarrowPanel(containerWidth)
   const errorCode = intent.entities.errorCode
+  const parsedTo = Date.parse(timeRange.to)
+  const effectiveToIso = toIstIso(Number.isFinite(parsedTo) ? Math.min(parsedTo, replayNow) : replayNow)
 
   const { data, loading, error } = useAsync(async () => {
-    const txns = await dataService.getTransactions(timeRange.from, timeRange.to)
+    const txns = await dataService.getTransactions(timeRange.from, effectiveToIso)
     return shapeFailedTransactions(txns, {
       from: timeRange.from,
-      to: timeRange.to,
+      to: effectiveToIso,
       density,
       errorCode,
     })
-  }, [timeRange.from, timeRange.to, density, errorCode])
+  }, [timeRange.from, effectiveToIso, density, errorCode])
 
   const textSize =
     variant === 'comfortable'

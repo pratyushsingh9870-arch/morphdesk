@@ -8,16 +8,15 @@ import {
   XAxis,
   YAxis,
 } from 'recharts'
-import type { MetricPoint, ServiceName } from '../../types'
+import type { ServiceName } from '../../types'
 import { dataService } from '../../data/dataService'
-import { SERVICES } from '../../data/seed'
 import { formatIstTime } from './format'
 import {
+  defaultService,
   formatVolume,
   isServiceName,
   latestAtOrBefore,
   pointsInRange,
-  resolveService,
   serviceUsual,
   type MetricSample,
 } from './metrics'
@@ -38,6 +37,7 @@ export function VolumeChartPanel({
   density,
   variant,
   intent,
+  replayNow,
   timeRange,
 }: PanelProps) {
   const [containerRef, containerWidth] = useContainerWidth()
@@ -46,27 +46,15 @@ export function VolumeChartPanel({
   const requestedService = isServiceName(intent.entities.service)
     ? intent.entities.service
     : undefined
-  const fromMs = Date.parse(timeRange.from)
-  const toMs = Date.parse(timeRange.to)
+  const parsedTo = Date.parse(timeRange.to)
+  const toMs = Number.isFinite(parsedTo) ? Math.min(parsedTo, replayNow) : replayNow
+  const parsedFrom = Date.parse(timeRange.from)
+  const fromMs = Number.isFinite(parsedFrom) ? Math.min(parsedFrom, toMs) : toMs
 
   const { data, loading, error } = useAsync<VolumeSeriesData>(async () => {
-    let seriesByService: Partial<Record<ServiceName, MetricPoint[]>>
-    if (requestedService) {
-      const pts = await dataService.getMetric(requestedService, 'volume')
-      seriesByService = { [requestedService]: pts }
-    } else {
-      const entries = await Promise.all(
-        SERVICES.map(
-          async (service) =>
-            [service, await dataService.getMetric(service, 'volume')] as const,
-        ),
-      )
-      seriesByService = Object.fromEntries(entries) as Record<ServiceName, MetricPoint[]>
-    }
-
-    const service = resolveService(requestedService, seriesByService, toMs)
-    const volPoints = seriesByService[service] ?? []
-    const [errPoints, latPoints] = await Promise.all([
+    const service = await defaultService(intent, toMs)
+    const [volPoints, errPoints, latPoints] = await Promise.all([
+      dataService.getMetric(service, 'volume'),
       dataService.getMetric(service, 'errorRate'),
       dataService.getMetric(service, 'latencyP95'),
     ])

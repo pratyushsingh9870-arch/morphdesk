@@ -1,12 +1,11 @@
 import { CheckCircle, Clock } from 'lucide-react'
 import type { MetricPoint, ServiceName } from '../../types'
 import { dataService } from '../../data/dataService'
-import { SERVICES } from '../../data/seed'
 import { formatIstTime, formatMs, formatPercent } from './format'
 import {
   computeRecoveryComparison,
+  defaultService,
   isServiceName,
-  resolveService,
   serviceUsual,
   type RecoveryComparison,
 } from './metrics'
@@ -45,6 +44,7 @@ export function RecoveryComparisonPanel({
   density,
   variant,
   intent,
+  replayNow,
   timeRange,
 }: PanelProps) {
   const [containerRef, containerWidth] = useContainerWidth()
@@ -53,41 +53,31 @@ export function RecoveryComparisonPanel({
   const requestedService = isServiceName(intent.entities.service)
     ? intent.entities.service
     : undefined
-  const fromMs = Date.parse(timeRange.from)
-  const toMs = Date.parse(timeRange.to)
+  const parsedTo = Date.parse(timeRange.to)
+  const effectiveToMs = Number.isFinite(parsedTo) ? Math.min(parsedTo, replayNow) : replayNow
+  const parsedFrom = Date.parse(timeRange.from)
+  const effectiveFromMs = Number.isFinite(parsedFrom)
+    ? Math.min(parsedFrom, effectiveToMs)
+    : effectiveToMs
 
   const { data, loading, error } = useAsync<RecoveryComparisonData>(async () => {
-    let errorSeriesByService: Partial<Record<ServiceName, MetricPoint[]>>
-    if (requestedService) {
-      const pts = await dataService.getMetric(requestedService, 'errorRate')
-      errorSeriesByService = { [requestedService]: pts }
-    } else {
-      const entries = await Promise.all(
-        SERVICES.map(
-          async (service) =>
-            [service, await dataService.getMetric(service, 'errorRate')] as const,
-        ),
-      )
-      errorSeriesByService = Object.fromEntries(entries) as Record<ServiceName, MetricPoint[]>
-    }
-
-    const service = resolveService(requestedService, errorSeriesByService, toMs)
-    const errPoints = errorSeriesByService[service] ?? []
-    const [latPoints, volPoints] = await Promise.all([
+    const service = await defaultService(intent, effectiveToMs)
+    const [errPoints, latPoints, volPoints] = await Promise.all([
+      dataService.getMetric(service, 'errorRate'),
       dataService.getMetric(service, 'latencyP95'),
       dataService.getMetric(service, 'volume'),
     ])
     const { anchorStartMs } = serviceUsual(
       { errorRate: errPoints, latencyP95: latPoints, volume: volPoints },
-      toMs,
+      effectiveToMs,
     )
 
     const errorComparison = buildSection(
       'errorRate',
       'Error rate',
       errPoints,
-      fromMs,
-      toMs,
+      effectiveFromMs,
+      effectiveToMs,
       anchorStartMs,
       (v) => formatPercent(v, 1),
     )
@@ -99,15 +89,15 @@ export function RecoveryComparisonPanel({
             'latencyP95',
             'p95 latency',
             latPoints,
-            fromMs,
-            toMs,
+            effectiveFromMs,
+            effectiveToMs,
             anchorStartMs,
             (v) => formatMs(v),
           )
 
     let headline: string
     if (!errorComparison) {
-      headline = `No incident detected for ${service} between ${formatIstTime(fromMs)} and ${formatIstTime(toMs)}.`
+      headline = `No incident detected for ${service} between ${formatIstTime(effectiveFromMs)} and ${formatIstTime(effectiveToMs)}.`
     } else if (errorComparison.ongoing) {
       headline = `Error rate rose from ${formatPercent(errorComparison.before, 1)} to ${formatPercent(errorComparison.during, 1)} and is still elevated (${formatPercent(errorComparison.now, 1)} now, latest reading).`
     } else {
@@ -120,7 +110,7 @@ export function RecoveryComparisonPanel({
       errorComparison,
       latencyComparison,
     }
-  }, [requestedService ?? '', fromMs, toMs, density])
+  }, [requestedService ?? '', effectiveFromMs, effectiveToMs, density])
 
   const textSize =
     variant === 'comfortable'

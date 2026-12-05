@@ -13,7 +13,7 @@ import type { MetricPoint, ServiceName } from '../../types'
 import { dataService } from '../../data/dataService'
 import { SERVICES } from '../../data/seed'
 import { formatIstTime, formatMs } from './format'
-import { isServiceName, serviceUsual, slidingBaseline } from './metrics'
+import { defaultService, isServiceName, serviceUsual, slidingBaseline } from './metrics'
 import type { PanelProps } from './types'
 import { useAsync } from './useAsync'
 
@@ -111,34 +111,21 @@ export function LatencyChartPanel({
   density,
   variant,
   intent,
+  replayNow,
   timeRange,
 }: PanelProps) {
   const requestedService = isServiceName(intent.entities.service)
     ? intent.entities.service
     : undefined
-  const fromMs = Date.parse(timeRange.from)
-  const toMs = Date.parse(timeRange.to)
+  const parsedTo = Date.parse(timeRange.to)
+  const toMs = Number.isFinite(parsedTo) ? Math.min(parsedTo, replayNow) : replayNow
+  const parsedFrom = Date.parse(timeRange.from)
+  const fromMs = Number.isFinite(parsedFrom) ? Math.min(parsedFrom, toMs) : toMs
 
   const { data, loading, error } = useAsync(async () => {
-    let chosen: ServiceName
-    let latPoints: MetricPoint[]
-
-    if (requestedService) {
-      chosen = requestedService
-      latPoints = await dataService.getMetric(requestedService, 'latencyP95')
-    } else {
-      const entries = await Promise.all(
-        SERVICES.map(
-          async (service) =>
-            [service, await dataService.getMetric(service, 'latencyP95')] as const,
-        ),
-      )
-      const seriesByService = Object.fromEntries(entries) as Record<ServiceName, MetricPoint[]>
-      chosen = pickLatencyService(seriesByService, fromMs, toMs)
-      latPoints = seriesByService[chosen]
-    }
-
-    const [errPoints, volPoints] = await Promise.all([
+    const chosen = await defaultService(intent, toMs)
+    const [latPoints, errPoints, volPoints] = await Promise.all([
+      dataService.getMetric(chosen, 'latencyP95'),
       dataService.getMetric(chosen, 'errorRate'),
       dataService.getMetric(chosen, 'volume'),
     ])
